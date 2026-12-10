@@ -1,3 +1,4 @@
+import { FolderBrowser } from "./folder-browser";
 import { IssueLinkFields, initialIssueChoice, changeIssueChoice, issueChoiceInput } from "./issue-link";
 import type { GoogleStatus } from "@agent-hub/shared";
 import { containsDriveUrl } from "./google-dialog";
@@ -281,6 +282,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
                   <option value="">{t("newTask.chooseRepository")}</option>
                   {repositories?.repositories.filter((repo) => `${repo.name} ${repo.path}`.toLocaleLowerCase().includes(repoSearch.toLocaleLowerCase())).map((repo) => <option key={repo.path} value={repo.path}>{repo.name} — {repo.path}</option>)}
                 </select>
+                <FolderBrowser onSelect={setRepoPath} />
                 {repositories?.error && <p role="alert" className="text-xs text-red-600">{t("newTask.repositoriesError")}</p>}
               </>}
               <Input aria-label={needsRepo ? t("newTask.repository") : t("newTask.directory")}

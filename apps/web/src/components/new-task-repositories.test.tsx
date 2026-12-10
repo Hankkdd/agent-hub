@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { RepoSettings } from "@agent-hub/shared";
 import { NewTaskDialog } from "./new-task-dialog";
 
-const api = vi.hoisted(() => ({ repositories: vi.fn(), repoSettings: vi.fn(), models: vi.fn(), googleStatus: vi.fn() }));
+const api = vi.hoisted(() => ({ browseFolders: vi.fn(), repositories: vi.fn(), repoSettings: vi.fn(), models: vi.fn(), googleStatus: vi.fn() }));
 vi.mock("@/lib/client", () => ({ client: api }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key, useLanguage: () => {} }));
 vi.mock("@/components/ui/dialog", () => ({
@@ -111,4 +111,16 @@ it("shows settings errors and blocks creation while leaving the manual path edit
   expect([...container.querySelectorAll("button")].find(b => b.textContent === "newTask.start")?.disabled).toBe(true);
   await input(field("newTask.repository"), "/another");
   expect(field("newTask.repository").value).toBe("/another");
+});
+
+it("preserves manual and known selection around browsing and applies a selected folder to settings and creation", async () => {
+  api.browseFolders.mockResolvedValue({ path: "/home/repo", parent: "/home", directories: [], isGitRoot: true, truncated: true });
+  await render(); await choose("/two/alpha"); await input(field("newTask.repository"), "/manual");
+  const click = async (label: string) => { await act(async () => { [...container.querySelectorAll("button")].find(b => b.textContent === label)!.click(); }); };
+  await click("folder.open"); expect(field("newTask.repository").value).toBe("/manual"); expect(container.textContent).toContain("folder.truncated");
+  await click("folder.close"); expect(field("newTask.repository").value).toBe("/manual");
+  await choose("/two/alpha"); expect(field("newTask.repository").value).toBe("/two/alpha");
+  await click("folder.open"); await click("folder.select"); await advance();
+  expect(field("newTask.repository").value).toBe("/home/repo"); expect(api.repoSettings).toHaveBeenLastCalledWith("/home/repo");
+  await click("newTask.start"); expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "/home/repo", workflow: "review" }));
 });

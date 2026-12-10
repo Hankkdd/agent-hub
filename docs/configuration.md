@@ -865,3 +865,7 @@ For production setup, systemd services, manual and automatic deploys, backups an
 follow the [deployment runbook](runbook/deploy.md). Check the
 [host requirements](runbook/host-requirements.md) and
 [image verification runbook](runbook/verify-scripts.md) before operating the service.
+
+### Browsing for a repository
+
+For plan, implement and review tasks, Browse folders starts at the Agent Hub service account's home directory. It shows immediate child folders (including hidden folders) and lets you select a Git repository root, including a worktree. Path and symlink checks restrict navigation to the canonical home directory and exclude links resolving outside it. These checks do not guarantee containment if another process moves an already-open directory outside home and back during a request: directory information could be read while it is outside. The Linux implementation requires `/proc/self/fd` to be mounted and accessible to the service account. Up to 200 accessible child directories are selected in filesystem order before sorting for display; a truncation notice appears when more are available. Known repositories and manual path entry remain available, including for repositories outside the home directory.
