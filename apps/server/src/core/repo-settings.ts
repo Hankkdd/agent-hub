@@ -17,9 +17,14 @@ function object(value: unknown): value is Record<string, unknown> {
 /** Read on every request: this file belongs to the operator, outside all repositories. */
 export function readRepoSettings(dataDir: string, repository: string): RepoSettings | null {
   const file = path.join(dataDir, "repos.json");
-  if (!fs.existsSync(file)) return null;
+  let contents: string;
+  try { contents = fs.readFileSync(file, "utf8"); }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`Invalid repos.json: ${err instanceof Error ? err.message : String(err)}`);
+  }
   try {
-    const entries: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    const entries: unknown = JSON.parse(contents);
     if (!object(entries)) throw new Error("expected an object keyed by absolute repository paths");
     const normalized = new Map<string, RepoSettings>();
     for (const [key, value] of Object.entries(entries)) {

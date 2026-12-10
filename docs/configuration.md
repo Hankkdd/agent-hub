@@ -126,6 +126,12 @@ token in `apps/web/src/index.css`.
 | `AGENT_HUB_DISCORD_MENTION` | unset | Optional Discord user ID to ping for tasks needing attention; only this user can be pinged |
 | `AGENT_HUB_PUBLIC_URL` | unset | Optional web app base URL appended to Discord notifications, e.g. `http://<tailnet-host>:<web-port>` |
 
+For plan, implement and review tasks, the new-task dialog can search repository paths from
+`repos.json` and existing tasks. It shows full paths and also accepts a manually entered path.
+Deleting a task can remove its repository from the list if no other source references it.
+A list error leaves manual entry available. If `repos.json` is malformed or unreadable,
+repository settings cannot be verified and task creation remains blocked until the file is fixed.
+
 ### Team repository conventions
 
 Create `<dataDir>/repos.json` (the directory selected by `AGENT_HUB_DATA`), outside your

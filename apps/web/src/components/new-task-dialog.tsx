@@ -10,6 +10,7 @@ import {
   type EffortLevel,
   type ModelCatalog,
   type ModelChoice,
+  type KnownRepositories,
   type NewTaskInput,
   type RepoSettings,
   type WorkflowId,
@@ -74,6 +75,8 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   const [main, setMain] = useState<AgentChoice>(defaults("chat").main);
   const [reviewer, setReviewer] = useState<AgentChoice>(defaults("chat").reviewer);
   const [repoPath, setRepoPath] = useState("");
+  const [repositories, setRepositories] = useState<KnownRepositories | null>(null);
+  const [repoSearch, setRepoSearch] = useState("");
   const [maxRounds, setMaxRounds] = useState("3");
   const [testCommand, setTestCommand] = useState("");
   const [base, setBase] = useState("");
@@ -120,6 +123,12 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   }, [props.open, props.prefill]);
 
   const needsRepo = workflow === "implement" || workflow === "review" || workflow === "plan";
+  useEffect(() => {
+    if (!props.open || !needsRepo) return;
+    let cancelled = false;
+    void client.repositories().then((result) => { if (!cancelled) setRepositories(result); }, () => { if (!cancelled) setRepositories({ repositories: [], error: true }); });
+    return () => { cancelled = true; };
+  }, [props.open, needsRepo]);
   useEffect(() => {
     if (needsRepo) setRepoPath((current) => current.trim() || lastRepo());
   }, [needsRepo]);
@@ -266,7 +275,15 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
           {main.agent === "gemini" && <p className="text-xs text-muted-foreground">{t("newTask.geminiHint")}</p>}
           {!isVideo && main.agent !== "gemini" && (
             <Field label={needsRepo ? t("newTask.repository") : t("newTask.directory")}>
-              <Input
+              {needsRepo && <>
+                <Input aria-label={t("newTask.searchRepositories")} value={repoSearch} onChange={(e) => setRepoSearch(e.target.value)} placeholder={t("newTask.searchRepositories")} />
+                <select aria-label={t("newTask.knownRepositories")} size={3} value="" onChange={(e) => { if (e.target.value) setRepoPath(e.target.value); }} className="w-full rounded-md border bg-background p-1 text-sm">
+                  <option value="">{t("newTask.chooseRepository")}</option>
+                  {repositories?.repositories.filter((repo) => `${repo.name} ${repo.path}`.toLocaleLowerCase().includes(repoSearch.toLocaleLowerCase())).map((repo) => <option key={repo.path} value={repo.path}>{repo.name} — {repo.path}</option>)}
+                </select>
+                {repositories?.error && <p role="alert" className="text-xs text-red-600">{t("newTask.repositoriesError")}</p>}
+              </>}
+              <Input aria-label={needsRepo ? t("newTask.repository") : t("newTask.directory")}
                 value={repoPath}
                 onChange={(e) => setRepoPath(e.target.value)}
                 placeholder={workflow === "plan" ? t("newTask.planRepoPlaceholder") : needsRepo ? t("newTask.repoPlaceholder") : t("newTask.directoryPlaceholder")}

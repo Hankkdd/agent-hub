@@ -821,3 +821,5 @@ export interface ClaudeLoginStatus {
   session: AntigravitySession;
   account: ClaudeAccount;
 }
+
+export interface KnownRepositories { repositories: { path: string; name: string }[]; error: boolean }

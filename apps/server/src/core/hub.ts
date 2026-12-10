@@ -1,3 +1,4 @@
+import { knownRepositories } from "./known-repositories";
 import { ROOM_BRIEF_MAX, ROOM_QUOTE_BYTES, ROOM_EXCHANGE_TEXT, type RoomCreateInput, type RoomMessageInput, type RoomQuote, type RoomSelection } from "@agent-hub/shared";
 import { Documents } from "./documents";
 import { roomWorkflow } from "./workflows/room";
@@ -421,6 +422,8 @@ export class Hub {
   }
 
   // ---------- commands ----------
+
+  knownRepositories() { return knownRepositories(this.opts.dataDir, this.listTasks()); }
 
   async repoSettings(repository: string): Promise<RepoSettings | null> {
     if (!repository.trim()) throw new HubError(400, "path is required");
