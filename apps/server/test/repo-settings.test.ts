@@ -183,7 +183,8 @@ describe("team repository tasks", () => {
     expect(restarted.getTask(task.id).workspace).toMatchObject({ state: "merged", pr: { state: "merged" }, remoteBranch: remote });
     expect(fs.existsSync(ws.worktreePath)).toBe(false);
     expect(snapshot()).toEqual(before);
-  });
+    // Two rounds, a squash, a publish, a restart and merge detection over real git: about 5 s on CI, at vitest's default limit.
+  }, 15000);
 
   it("closes and deletes the conventional remote branch on discard, and keeps externally closed worktrees", async () => {
     configure();
@@ -208,8 +209,7 @@ describe("team repository tasks", () => {
     expect(git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads")).toBe("main");
     expect(hub.getTask(task.id).workspace!.state).toBe("discarded");
     expect(snapshot()).toEqual(before);
-    // Covers the whole PR lifecycle with dozens of real git calls; CI runs take about 5 s, at vitest's default limit.
-  }, 15000);
+  });
 
   it("retries PR creation after a push without regenerating metadata or rewriting published history", async () => {
     configure();
