@@ -418,7 +418,7 @@ describe("plan workflow", () => {
       await vi.waitFor(() => expect(agent.runs.at(-1)?.mcp).toBeDefined());
       const client = await connect(agent.runs.at(-1)!.mcp!);
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
-      expect(names).toEqual(workflow === "plan" ? ["abandon_pr_update", "ask", "host_status", "list_findings", "list_hosts", "list_issues", "list_project_docs", "message_task", "open_pr", "propose_task", "read_issue", "read_project_doc", "read_service_log", "read_task_log", "read_task_test_output", "record_finding", "search_project_docs", "search_task_log", "start_task", "update_pr"] : workflow === "chat" ? ["copy_file", "list_hosts", "ssh_exec"] : ["copy_file", "list_findings", "list_hosts", "record_finding", "ssh_exec"]);
+      expect(names).toEqual(workflow === "plan" ? ["abandon_pr_update", "ask", "list_findings", "list_hosts", "list_issues", "list_project_docs", "message_task", "open_pr", "propose_task", "read_issue", "read_project_doc", "read_task_log", "read_task_test_output", "record_finding", "search_project_docs", "search_task_log", "start_task", "update_pr"] : workflow === "chat" ? ["copy_file", "list_hosts", "ssh_exec"] : ["copy_file", "list_findings", "list_hosts", "record_finding", "ssh_exec"]);
       if (workflow !== "plan") {
         for (const name of ["host_status", "read_service_log", "read_task_log", "read_task_test_output", "search_task_log", "list_project_docs", "search_project_docs", "read_project_doc"]) expect((await client.callTool({ name, arguments: {} })).isError).toBe(true);
         expect((await client.callTool({ name: "ask", arguments: { question: "Start?" } })).isError).toBe(true);
@@ -436,7 +436,7 @@ describe("plan workflow", () => {
   });
 
   it.each(["codex", "claude"] as const)("wires %s host reads to the planning repository and base", async (agentKind) => {
-    const hostStatus = { status: vi.fn(async () => "Host fixture"), serviceLog: vi.fn(async () => "Log fixture") };
+    const hostStatus = { isOwnRepository: async () => true, status: vi.fn(async () => "Host fixture"), serviceLog: vi.fn(async () => "Log fixture") };
     const agent = new FakeAdapter();
     const hub = makeHub(agent, { hostStatus });
     agent.hold();
@@ -449,6 +449,7 @@ describe("plan workflow", () => {
     const definitions = (await client.listTools()).tools;
     for (const name of ["host_status", "read_service_log"]) {
       expect(definitions.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
+      expect(agent.runs.at(-1)!.systemPrompt).toContain(name);
     }
     expect(toolText(await client.callTool({ name: "host_status", arguments: {} }))).toBe("Host fixture");
     expect(hostStatus.status).toHaveBeenCalledWith(repo, "origin/release");
@@ -461,7 +462,7 @@ describe("plan workflow", () => {
     await hub.settled(task.id);
   });
 
-  it("reports unconfigured host reads clearly", async () => {
+  it("omits host reads and prompt mentions without a verified Hub repository", async () => {
     const agent = new FakeAdapter();
     const hub = makeHub(agent);
     agent.hold();
@@ -471,7 +472,8 @@ describe("plan workflow", () => {
     for (const [name, args] of [["host_status", {}], ["read_service_log", { unit: "prod" }]] as const) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).toBe(true);
-      expect(toolText(result)).toContain("Host status is not configured on this Hub");
+      expect(agent.runs.at(-1)!.systemPrompt).not.toContain(name);
+      expect((await client.listTools()).tools.map(t => t.name)).not.toContain(name);
     }
     agent.release();
     await hub.settled(task.id);

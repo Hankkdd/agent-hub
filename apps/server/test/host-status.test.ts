@@ -175,7 +175,8 @@ describe("service logs", () => {
 
 it("instructs planners to use host tools and finish with Hub options when blocked", () => {
   expect(PLANNER_SYSTEM).toContain("Never ask the user to run commands on the host");
-  expect(PLANNER_SYSTEM).toContain("Use host_status, read_service_log");
+  expect(PLANNER_SYSTEM).not.toContain("host_status");
+  expect(PLANNER_SYSTEM).not.toContain("read_service_log");
   expect(PLANNER_SYSTEM).toContain("say exactly where you are blocked and end with ask");
   expect(PLANNER_SYSTEM).toContain("options the user can press in the Hub");
 });

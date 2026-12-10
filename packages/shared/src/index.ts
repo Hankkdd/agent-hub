@@ -76,7 +76,20 @@ export interface AppliedRule {
   text: string;
 }
 
+export interface DiagnosticParam {
+  description: string;
+  pattern: string;
+  default?: string;
+}
+
+export type Diagnostic = {
+  description: string;
+  timeoutSeconds?: number;
+} & ({ kind?: "command"; argv: string[]; params?: Record<string, DiagnosticParam> } |
+  { kind: "postgres"; container: string; database: string; user: string });
+
 export interface RepoSettings {
+  diagnostics?: Record<string, Diagnostic>;
   rules?: Record<string, Record<string, string>>;
   documentsDir?: string;
   findings?: { owner: string };

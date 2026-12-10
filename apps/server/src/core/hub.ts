@@ -1,3 +1,4 @@
+import { Diagnostics } from "./diagnostics";
 import { knownRepositories } from "./known-repositories";
 import { ROOM_BRIEF_MAX, ROOM_QUOTE_BYTES, ROOM_EXCHANGE_TEXT, type RoomCreateInput, type RoomMessageInput, type RoomQuote, type RoomSelection } from "@agent-hub/shared";
 import { Documents } from "./documents";
@@ -109,7 +110,7 @@ export interface HubOptions {
   flushMs?: number;
   /** Agent Hub's own tools (ssh) over MCP. Absent: agents get none. */
   tools?: ToolServer;
-  hostStatus?: Pick<HostStatus, "status" | "serviceLog">;
+  hostStatus?: Pick<HostStatus, "status" | "serviceLog"> & Partial<Pick<HostStatus, "isOwnRepository">>;
   /** Where branches become pull requests (GitHub). Absent: only local merge is offered. */
   forge?: Forge;
   /** Readable reference repositories, exposed only to planning turns. */
@@ -1608,18 +1609,26 @@ export class Hub {
       if (ended || asked || agentAc.signal.aborted) throw new Error("This turn has ended");
       return render(worker, this.events(worker.id), token);
     };
+    const repository = task.workspace?.repoPath ?? task.cwd;
+    const ownRepository = task.workflow === "plan" && !!repository && !!await this.opts.hostStatus?.isOwnRepository?.(repository);
+    let diagnostics: Diagnostics | undefined;
+    if (repository && ["plan", "implement", "review", "chat"].includes(task.workflow) && session.agent !== "gemini" && !o.toolsDisabled) {
+      const candidate = new Diagnostics(this.opts.dataDir, repository, task.id);
+      try { if (candidate.list().length) diagnostics = candidate; }
+      catch { /* Invalid settings cannot grant new host commands; existing grants validate again on every call. */ }
+    }
     const planning: PlanningTools | undefined = task.workflow === "plan" ? {
       readTaskLog: (input) => workerLog(input.task, (worker, history, token) => readTaskLog(worker, history, input, token)),
       readTaskTestOutput: (input) => workerLog(input.task, (_worker, history, token) => readTaskTestOutput(history, input.round, token)),
       searchTaskLog: (input) => workerLog(input.task, (_worker, history, token) => searchTaskLog(history, input.pattern, token)),
-      hostStatus: async () => {
+      hostStatus: ownRepository ? async () => {
         if (!this.opts.hostStatus) throw new Error("Host status is not configured on this Hub");
         return this.opts.hostStatus.status(task.cwd ?? undefined, task.options.repoSettings?.base);
-      },
-      serviceLog: async (input) => {
+      } : undefined,
+      serviceLog: ownRepository ? async (input) => {
         if (!this.opts.hostStatus) throw new Error("Host status is not configured on this Hub");
         return this.opts.hostStatus.serviceLog(input);
-      },
+      } : undefined,
       listProjectDocs: (directory, signal) => documentCall("list_project_docs", { directory }, () => new ProjectDocuments(task.options.repoSettings?.documentsDir, AbortSignal.any([agentAc.signal, signal])).list(directory)),
       searchProjectDocs: (query, directory, signal) => documentCall("search_project_docs", { query, directory }, () => new ProjectDocuments(task.options.repoSettings?.documentsDir, AbortSignal.any([agentAc.signal, signal])).search(query, directory)),
       readProjectDoc: (file, startLine, maxLines, startColumn, signal) => documentCall("read_project_doc", { path: file, startLine, maxLines, startColumn }, () => new ProjectDocuments(task.options.repoSettings?.documentsDir, AbortSignal.any([agentAc.signal, signal])).read(file, startLine, maxLines, startColumn)),
@@ -1703,11 +1712,16 @@ export class Hub {
         return { items: items.slice(offset, offset + limit), ...(offset + limit < items.length ? { nextOffset: offset + limit } : {}) };
       },
     } : undefined;
-    const mcp = o.toolsDisabled || session.agent === "gemini" ? undefined : this.opts.tools?.issue(task.id, session.id, task.cwd!, planning, findings, { e3Download: task.workflow === "chat", devices: !task.options.noDevices, room: task.workflow === "room" ? { suggest: async (input) => {
+    const mcp = o.toolsDisabled || session.agent === "gemini" ? undefined : this.opts.tools?.issue(task.id, session.id, task.cwd!, planning, findings, { diagnostics, e3Download: task.workflow === "chat", devices: !task.options.noDevices, room: task.workflow === "room" ? { suggest: async (input) => {
       if (ended || agentAc.signal.aborted) throw new Error("This turn has ended");
       return this.suggestRoomEdit(task, session, o.roomSelection, input);
     } } : undefined }) ?? undefined;
 
+    if (mcp) {
+      const revoke = () => this.opts.tools?.revoke(mcp.token);
+      agentAc.signal.addEventListener("abort", revoke, { once: true });
+      if (agentAc.signal.aborted) revoke();
+    }
     try {
       handoff = (task.workflow === "chat" || task.workflow === "plan") && session.id === activeMainSession(task)?.id && task.options.mainHandoffId
         ? this.events(task.id).find((e) => e.id === task.options.mainHandoffId && e.type === "handoff_completed") : undefined;
@@ -1747,7 +1761,9 @@ export class Hub {
         // Recorded on the session at creation, so every turn of it runs on the same choice.
         model: session.model ?? undefined,
         effort: session.effort ?? undefined,
-        systemPrompt: o.systemPrompt + (eligibleFinding ? SCOPE_GUIDANCE : ""),
+        systemPrompt: o.systemPrompt + (eligibleFinding ? SCOPE_GUIDANCE : "") + (task.workflow === "plan" ?
+          (ownRepository ? "\nUse host_status and read_service_log to inspect Agent Hub's own running service." : "") +
+          (diagnostics ? "\nUse list_diagnostics and run_diagnostic for read-only, operator-defined probes of this repository's running service. For postgres, pass a single SELECT statement. Prefer these tools over asking the user to read logs or query the database." : "") : ""),
         turnContext: task.workflow === "plan" ? [o.turnContext,
           `Saved planning issue default: ${JSON.stringify(this.getTask(task.id).options.planningIssue ?? null)}. Omitted proposal issue inherits this default; null detaches only that proposal.`].filter(Boolean).join("\n\n") : o.turnContext,
         images: turnImages.length ? turnImages : undefined,

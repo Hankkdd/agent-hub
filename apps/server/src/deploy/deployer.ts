@@ -35,6 +35,8 @@ export class Deployer {
     this.now = config.now ?? Date.now;
   }
 
+  get checkout(): string { return this.config.checkout; }
+
   get deploying(): boolean { return this.accepted || this.starting || this.unitRunning; }
   async refreshDeploying(): Promise<boolean> {
     if (this.accepted || this.starting) return true;

@@ -1,3 +1,4 @@
+import type { Diagnostics } from "../core/diagnostics";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -15,8 +16,8 @@ export interface PlanningTools {
   readTaskLog: (input: { task: string; tail?: number; afterSeq?: number; includeOutputs?: boolean }) => Promise<string>;
   readTaskTestOutput: (input: { task: string; round?: number }) => Promise<string>;
   searchTaskLog: (input: { task: string; pattern: string }) => Promise<string>;
-  hostStatus: () => Promise<string>;
-  serviceLog: (input: { unit: "prod" | "deploy"; lines?: number; grep?: string[] }) => Promise<string>;
+  hostStatus?: () => Promise<string>;
+  serviceLog?: (input: { unit: "prod" | "deploy"; lines?: number; grep?: string[] }) => Promise<string>;
   listProjectDocs: (directory: string | undefined, signal: AbortSignal) => Promise<string>;
   searchProjectDocs: (query: string, directory: string | undefined, signal: AbortSignal) => Promise<string>;
   readProjectDoc: (path: string, startLine: number | undefined, maxLines: number | undefined, startColumn: number | undefined, signal: AbortSignal) => Promise<string>;
@@ -50,6 +51,7 @@ interface Grant {
   ac: AbortController;
   /** Present only for planning turns; excludes tools that can write or execute remotely. */
   planning?: PlanningTools;
+  diagnostics?: Diagnostics;
   findings?: FindingTools;
   room?: RoomTools;
   e3Download: boolean;
@@ -88,10 +90,10 @@ export class ToolServer {
     return this.baseUrl;
   }
 
-  issue(taskId: string, sessionId: string, cwd: string, planning?: PlanningTools, findings?: FindingTools, options: { e3Download?: boolean; devices?: boolean; room?: RoomTools } = {}): McpAccess | null {
+  issue(taskId: string, sessionId: string, cwd: string, planning?: PlanningTools, findings?: FindingTools, options: { e3Download?: boolean; devices?: boolean; room?: RoomTools; diagnostics?: Diagnostics } = {}): McpAccess | null {
     if (!this.server) return null;
     const token = randomBytes(24).toString("base64url");
-    this.grants.set(token, { taskId, sessionId, cwd, planning, findings, room: options.room, e3Download: options.e3Download === true, devices: options.devices !== false, ac: new AbortController() });
+    this.grants.set(token, { taskId, sessionId, cwd, planning, findings, diagnostics: options.diagnostics, room: options.room, e3Download: options.e3Download === true, devices: options.devices !== false, ac: new AbortController() });
     return { url: this.baseUrl, token };
   }
 
@@ -196,6 +198,21 @@ export class ToolServer {
       }, ({ offset, limit }) => call(() => grant.findings!.list(offset, limit)));
     }
 
+    if (grant.diagnostics) {
+      const call = async (action: () => unknown | Promise<unknown>) => {
+        try {
+          if (grant.ac.signal.aborted) throw new Error("This turn has ended");
+          return { content: [{ type: "text" as const, text: JSON.stringify(await action()) }] };
+        } catch (err) { return { content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }], isError: true }; }
+      };
+      const description = "Read-only, operator-defined probes of the repository's running service. For postgres, pass a single SELECT statement. Prefer these tools over asking the user to read logs or query the database.";
+      server.registerTool("list_diagnostics", { description: "List diagnostics. " + description, inputSchema: {}, annotations: { readOnlyHint: true } },
+        () => call(() => grant.diagnostics!.list()));
+      server.registerTool("run_diagnostic", { description: "Run a diagnostic by name. " + description,
+        inputSchema: { name: z.string(), params: z.record(z.string(), z.string()).optional(), sql: z.string().optional() }, annotations: { readOnlyHint: true } },
+        (input) => call(() => grant.diagnostics!.run(input, grant.ac.signal)));
+    }
+
     if (grant.planning) {
       const planning = grant.planning;
       const toolError = (err: unknown) => ({ content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }], isError: true });
@@ -222,16 +239,16 @@ export class ToolServer {
         inputSchema: { task: z.string().min(1), pattern: z.string().min(1).max(200) },
         annotations: { readOnlyHint: true },
       }, (input) => documentResult(() => planning.searchTaskLog(input)));
-      server.registerTool("host_status", {
+      if (planning.hostStatus) server.registerTool("host_status", {
         description: "Read-only status of the Agent Hub host: production commit and undeployed commits, last deploys and deploy history, the production service state, and this planning repository's local HEAD versus origin (fetches first, at most once a minute). Use this instead of asking the user to run commands on the host.",
         inputSchema: {}, annotations: { readOnlyHint: true },
       }, async () => {
         try {
           if (grant.ac.signal.aborted) throw new Error("This turn has ended");
-          return { content: [{ type: "text" as const, text: await planning.hostStatus() }] };
+          return { content: [{ type: "text" as const, text: await planning.hostStatus!() }] };
         } catch (err) { return toolError(err); }
       });
-      server.registerTool("read_service_log", {
+      if (planning.serviceLog) server.registerTool("read_service_log", {
         description: "Read the last lines of the production service log (`prod`) or of the latest Hub deploy run (`deploy`), optionally only lines containing any of the fixed-string grep terms (case-insensitive). Secrets are redacted. Use it after a deploy or when the Hub misbehaves, instead of asking the user to read logs.",
         inputSchema: {
           unit: z.enum(["prod", "deploy"]),
@@ -241,7 +258,7 @@ export class ToolServer {
       }, async (input) => {
         try {
           if (grant.ac.signal.aborted) throw new Error("This turn has ended");
-          return { content: [{ type: "text" as const, text: await planning.serviceLog(input) }] };
+          return { content: [{ type: "text" as const, text: await planning.serviceLog!(input) }] };
         } catch (err) { return toolError(err); }
       });
       server.registerTool("list_project_docs", {
@@ -406,7 +423,7 @@ export class ToolServer {
     if (!grant.devices) {
       // Without devices a turn may have no tools at all, and McpServer only answers tools/list once one is
       // registered; the agent would see "Method not found" instead of an empty list.
-      if (!this.e3 && !grant.findings && !grant.room) {
+      if (!this.e3 && !grant.findings && !grant.room && !grant.diagnostics) {
         server.server.registerCapabilities({ tools: {} });
         server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
       }

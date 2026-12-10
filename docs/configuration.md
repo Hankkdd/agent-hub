@@ -156,6 +156,7 @@ For example, Acme API uses:
 ```
 
 Settings are validated and read at task creation without a restart, then saved with the task.
+Diagnostics are the exception: each tool call reads their current settings.
 Repositories without an entry retain the existing local-HEAD base, branch, commit and PR formats.
 All fields are optional. `base` must name an `origin/<branch>` ref: Hub fetches origin before
 creating the worktree, leaving your checkout, branch, HEAD and uncommitted files untouched.
@@ -197,6 +198,117 @@ use the plain Codex image. Go module and build caches persist in `<dataDir>/cach
 `<dataDir>/cache/go-build` across turns. Docker-runtime Claude uses the same images. Host-runtime
 Claude and Codex, and Hub's host-side test command, require the operator to install the toolchain on
 the host.
+
+### Diagnostics
+
+Operators can declare read-only probes of each repository's running service in
+`<dataDir>/repos.json`. Hub runs them on the host as its operator account; agents select a
+name and supply validated values, never a command line. No Docker socket or host networking
+is added to agent containers. Only configure commands that observe state: no restarts,
+writes or migrations. The operator's command definition is trusted; Hub cannot prove that
+an arbitrary executable is read-only.
+
+For a Docker Compose application, add both log and database probes to its repository entry
+(replace the example path, container names, database and role with your own):
+
+```json
+{
+  "/home/<user>/src/myapp": {
+    "diagnostics": {
+      "collector-log": {
+        "description": "Recent log lines of the collector container",
+        "argv": ["docker", "logs", "--since", "{since}", "--tail", "{lines}", "myapp-collector-1"],
+        "params": {
+          "since": { "description": "How far back, e.g. 30m, 6h, 2d", "pattern": "[0-9]{1,4}[smhd]", "default": "1h" },
+          "lines": { "description": "Maximum lines", "pattern": "[0-9]{1,4}", "default": "300" }
+        },
+        "timeoutSeconds": 30
+      },
+      "db": {
+        "kind": "postgres",
+        "description": "Read-only SQL against the application database",
+        "container": "myapp-postgres-1",
+        "database": "myapp",
+        "user": "myapp_readonly",
+        "timeoutSeconds": 15
+      }
+    }
+  }
+}
+```
+
+`diagnostics` is optional, with at most 20 entries. Names match
+`^[a-z][a-z0-9-]{0,39}$`. Every diagnostic requires a single-line `description` of
+1-300 characters and accepts an optional integer `timeoutSeconds` of 1-120 (default 30).
+Unknown keys, incorrect types and invalid values invalidate `repos.json`; the error names
+the repository and diagnostic.
+
+| Kind | Fields |
+| --- | --- |
+| `command` (default if `kind` is omitted) | Required `argv`: 1-64 strings, starting with an executable name or absolute path. Optional `params` maps parameter names to a required `description`, required regex string `pattern`, and optional string `default`. |
+| `postgres` | Required `container`, `database` and `user`, each matching `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`. There is no password field, `argv` or `params`. |
+
+Command arguments can contain `{name}` placeholders anywhere; each placeholder must name a
+declared parameter and every declared parameter must be used. Literal braces outside
+placeholders are forbidden. Patterns are matched as `^(?:pattern)$`, including defaults.
+Agent-supplied values must match, contain at most 200 characters, and contain no NUL, CR or
+LF. Omitted parameters use defaults; a missing required or undeclared parameter fails
+before execution. Commands use `spawn` without a shell, so `$(...)`, semicolons, pipes and
+spaces remain literal argument contents. The working directory is the main repository root,
+not the task worktree. The environment contains only Hub's `PATH`, `HOME` and `LANG`.
+
+For Postgres, agents pass `sql` (1-20,000 characters) and should use a single SELECT
+statement. Hub rejects input whose first non-whitespace character is a backslash, preventing
+psql meta-commands such as `\!`. It runs:
+
+```text
+docker exec -e "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=<timeout-ms>" <container> psql -X -q --csv -v ON_ERROR_STOP=1 -U <user> -d <database> -c <sql>
+```
+
+The connection uses the container's local Unix socket authentication. Configure that
+container to authenticate the dedicated role locally; no database password belongs in
+`repos.json`. The database role's SELECT-only grants are the security boundary, not Hub's
+SQL checks or its read-only transaction default. Use a dedicated role with no inherited
+write privileges, ownership, superuser privileges or membership in writer roles. As a
+database administrator, an example setup for the application's `public` schema is:
+
+```sql
+CREATE ROLE myapp_readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+GRANT CONNECT ON DATABASE myapp TO myapp_readonly;
+GRANT USAGE ON SCHEMA public TO myapp_readonly;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO myapp_readonly;
+ALTER DEFAULT PRIVILEGES FOR ROLE myapp_owner IN SCHEMA public
+  GRANT SELECT ON TABLES TO myapp_readonly;
+```
+
+Run the schema grants and default privileges inside `myapp`; replace `myapp_owner` with
+the role that creates application tables. Repeat for other required schemas and table
+owners. Audit privileges inherited through `PUBLIC`, especially schema CREATE and EXECUTE
+on functions that can write or run with elevated privileges; remove inappropriate public
+grants or restrict the diagnostic role's accessible objects. Do not give this role write
+permissions, sequence mutation rights, unsafe function access or server-file/program roles.
+
+`list_diagnostics` exposes names, kinds, descriptions and command parameter metadata.
+`run_diagnostic` takes `{ name, params? }` for commands or `{ name, sql }` for Postgres;
+`sql` is rejected for commands and `params` is rejected for Postgres. Both tools are
+available during plan, implement, review and chat turns when the task's configured
+repository has diagnostics. Chat needs a configured repository directory; Gemini remains
+tool-less. Prefer these tools over asking the user to copy service logs or query a database.
+Each call reloads `repos.json`, so edits and validation errors take effect in the same turn;
+adding the first diagnostic makes the tools available on the next turn.
+
+Hub kills the process at its timeout or when the turn ends. Results include the exit code,
+`timedOut`, and labelled stdout followed by stderr. Output is redacted using Hub's token and
+shared secret patterns (including Discord webhooks), then capped at 32,000 characters with
+an explicit truncation marker. An unreadable or missing token file fails closed. Each run
+writes one server log line with task, repository, diagnostic, resolved parameters or the
+first 200 SQL characters, exit code and duration. These probes may expose application data
+to the agent and server logs; scope definitions and the database role accordingly.
+
+`host_status` and `read_service_log` describe Agent Hub itself. They are offered only to
+planning tasks whose repository has the same Git common directory as the deployer's
+checkout, including its worktrees. Other repositories receive no such tools or prompt
+suggestions; configured diagnostics describe their own services instead.
 
 ### Discord notifications
 
