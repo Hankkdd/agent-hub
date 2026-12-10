@@ -1,4 +1,5 @@
 import type { DeployStatus } from "@agent-hub/shared";
+import { deployNotifications, type DeployNotificationState, type DeployDiscordOptions } from "./discord";
 
 // One pass of continuous deployment, run by a systemd timer on the production host. The host pulls
 // instead of GitHub pushing: nothing on the tailnet is exposed, and a deploy waits for the Hub to
@@ -7,7 +8,7 @@ import type { DeployStatus } from "@agent-hub/shared";
 
 export interface CheckRun { name: string; status: string; conclusion: string | null }
 export type CiState = "success" | "pending" | "failure";
-export interface AutoDeployState { reported?: string }
+export interface AutoDeployState { reported?: string; notifications?: DeployNotificationState }
 export interface AutoDeployDeps {
   hub(method: "GET" | "POST", body?: unknown): Promise<{ status: number; body: unknown }>;
   /** Calls the GitHub REST API for the production repository; `path` is relative to the repository. */
@@ -17,6 +18,7 @@ export interface AutoDeployDeps {
   log(message: string): void;
   /** Check runs that must exist and pass; their absence means CI has not reported yet. */
   requiredChecks: string[];
+  discord?: DeployDiscordOptions;
 }
 export type AutoDeployResult =
   | "disabled" | "busy" | "up_to_date" | "dirty" | "failed_before" | "ci_pending" | "ci_failed" | "refused" | "started";
@@ -70,11 +72,21 @@ export async function autoDeployOnce(deps: AutoDeployDeps): Promise<AutoDeployRe
   const response = await deps.hub("GET");
   if (response.status !== 200) throw new Error(`GET /api/deploy returned HTTP ${response.status}`);
   const status = response.body as DeployStatus;
+  let notifications: Awaited<ReturnType<typeof deployNotifications>>;
+  try { notifications = await deployNotifications(status, deps); }
+  catch { deps.log("Could not initialize Discord deploy notification state"); }
+  const result = await deploy(status, deps, notifications);
+  try { await notifications?.flush(); }
+  catch { deps.log("Could not persist Discord deploy notification state"); }
+  return result;
+}
+
+async function deploy(status: DeployStatus, deps: AutoDeployDeps, notifications: Awaited<ReturnType<typeof deployNotifications>>): Promise<AutoDeployResult> {
   await report(status.last, deps);
   if (!status.enabled) { deps.log(`Deploy disabled: ${status.disabledReason ?? "unknown"}`); return "disabled"; }
   if (status.deploying || status.last?.outcome === "running") return "busy";
   if (!status.target || status.pending.length === 0) return "up_to_date";
-  if (status.dirty) { deps.log("Production checkout is dirty; not deploying"); return "dirty"; }
+  if (status.dirty) { notifications?.dirty(); deps.log("Production checkout is dirty; not deploying"); return "dirty"; }
   const sha = status.target.sha;
   // A failed deploy has already been rolled back; retrying the same commit would fail the same
   // way and restart the Hub every pass. The next commit on main, or the sidebar button, moves on.
@@ -85,7 +97,7 @@ export async function autoDeployOnce(deps: AutoDeployDeps): Promise<AutoDeployRe
   const runs = await deps.github("GET", `commits/${sha}/check-runs?per_page=100`) as { check_runs?: CheckRun[] };
   const ci = ciState(runs.check_runs ?? [], deps.requiredChecks);
   if (ci === "pending") return "ci_pending";
-  if (ci === "failure") { deps.log(`CI failed for ${sha}; not deploying`); return "ci_failed"; }
+  if (ci === "failure") { notifications?.ciFailed(runs.check_runs ?? []); deps.log(`CI failed for ${sha}; not deploying`); return "ci_failed"; }
   const started = await deps.hub("POST", { sha });
   // 409 covers running tasks, a moved main and a concurrent deploy: all resolve on a later pass.
   if (started.status === 409) {
@@ -94,6 +106,7 @@ export async function autoDeployOnce(deps: AutoDeployDeps): Promise<AutoDeployRe
     return "refused";
   }
   if (started.status !== 200) throw new Error(`POST /api/deploy returned HTTP ${started.status}`);
+  notifications?.started((started.body as DeployStatus).last);
   deps.log(`Started deploy of ${sha}: ${status.target.subject}`);
   return "started";
 }

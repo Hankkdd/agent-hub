@@ -183,6 +183,22 @@ Reporting failures are logged and retried; they never block a deploy. The script
 from the data directory and calls GitHub through `gh`, so the host account needs a non-interactive
 `gh auth login` with access to the repository.
 
+When `AGENT_HUB_DISCORD_WEBHOOK` is a valid Discord webhook URL, the same pass also sends
+Traditional Chinese notifications using the production environment file. Timer deploy starts are quiet
+and show the target, pending commit count and up to five commit subjects. Successful deploys are quiet
+and include their duration. Failed deploys (including button deploys) are loud and include the rollback
+notice and a `journalctl` command, never the raw log. A failing CI on `main` or local changes in the
+production checkout also sends a loud notification. Loud messages mention `AGENT_HUB_DISCORD_MENTION`
+when configured; quiet messages suppress notifications. Messages link to the target commit.
+
+Discord keys are persisted alongside GitHub reporting in `auto-deploy.json`: starts and outcomes are
+keyed by SHA and request time, CI failures and dirty checkouts by target SHA. The first enabled pass
+records a silent baseline. Missing or invalid webhooks leave notification state untouched. Busy,
+up-to-date, pending CI, refused and previously failed targets generate no new notifications. Delivery
+runs after the deploy decision, uses a ten-second timeout, and logs failures without changing the
+result. One pending message per kind is retained for retry on the next pass, including after restart;
+only accepted messages are marked sent.
+
 Enable it once, after the Deploy button works (installing the units from a checkout that has them):
 
 ```bash

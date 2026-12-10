@@ -63,6 +63,9 @@ async function main(): Promise<void> {
       await fs.rename(`${statePath}.tmp`, statePath);
     },
     log: (line) => console.log(line),
+    discord: {
+      repo, webhook: process.env.AGENT_HUB_DISCORD_WEBHOOK, mention: process.env.AGENT_HUB_DISCORD_MENTION,
+    },
     requiredChecks: (process.env.AGENT_HUB_AUTO_DEPLOY_CHECKS ?? "check").split(",").map((name) => name.trim()).filter(Boolean),
   });
   console.log(`auto-deploy: ${result}`);
