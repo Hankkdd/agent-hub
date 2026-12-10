@@ -183,7 +183,8 @@ describe("team repository tasks", () => {
     expect(restarted.getTask(task.id).workspace).toMatchObject({ state: "merged", pr: { state: "merged" }, remoteBranch: remote });
     expect(fs.existsSync(ws.worktreePath)).toBe(false);
     expect(snapshot()).toEqual(before);
-  });
+    // Two rounds, a squash, a publish, a restart and merge detection over real git: about 5 s on CI, at vitest's default limit.
+  }, 15000);
 
   it("closes and deletes the conventional remote branch on discard, and keeps externally closed worktrees", async () => {
     configure();
