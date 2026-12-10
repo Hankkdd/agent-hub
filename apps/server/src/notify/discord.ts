@@ -8,6 +8,7 @@
  */
 import type { TaskEvent, TaskReport, TaskStatus } from "@agent-hub/shared";
 import type { Hub } from "../core/hub";
+import { descriptionLine, isDiscordWebhook, notificationContent, sendDiscord } from "./discord-shared";
 
 interface DiscordOptions {
   webhook?: string;
@@ -25,7 +26,6 @@ export function notifyDiscord(hub: Hub, options: DiscordOptions): (() => void) |
     return;
   }
 
-  const send = options.fetch ?? fetch;
   const mention = /^\d{1,20}$/.test(options.mention ?? "") ? options.mention : undefined;
   // Hub currently publishes ordinary transitions only as task updates. Track their previous status
   // too, without changing Hub; explicit status_change events advance this map to avoid double sends.
@@ -53,18 +53,7 @@ export function notifyDiscord(hub: Hub, options: DiscordOptions): (() => void) |
       [`${prefix}${label}`, descriptionLine("任務", report?.title ?? task.title), ...description],
       [pr ? `PR：${pr}` : "", taskLink(options.publicUrl, taskId)],
     );
-    const response = await send(webhook!, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content,
-        ...(loud ? {} : { flags: 4096 }),
-        allowed_mentions: loud && mention ? { parse: [], users: [mention] } : { parse: [] },
-      }),
-      signal: AbortSignal.timeout(10_000),
-      redirect: "manual",
-    });
-    if (!response.ok) console.warn(`Discord notification failed: HTTP ${response.status}`);
+    await sendDiscord({ webhook: webhook!, fetch: options.fetch }, content, loud, options.mention);
   }
 
   const reports = new Set(hub.listTasks().flatMap((t) => hub.events(t.id).flatMap((e) => e.type === "task_report" ? [e.id] : [])));
@@ -131,11 +120,6 @@ export function notifyDiscord(hub: Hub, options: DiscordOptions): (() => void) |
   });
 }
 
-function descriptionLine(label: string, value: string, limit = 1999): string {
-  const text = value.replace(/\s+/g, " ").trim();
-  return text ? `${label}：${truncate(text, limit)}` : "";
-}
-
 function reportDescription(report: TaskReport): string {
   return `結果：${[
     `審查 ${report.rounds} 輪`,
@@ -180,25 +164,4 @@ function taskLink(publicUrl: string | undefined, taskId: string): string {
   } catch {
     return "";
   }
-}
-
-function notificationContent(lines: string[], links: string[]): string {
-  const suffix = links.filter(Boolean).map((line) => `\n${line}`).join("");
-  return truncate(lines.filter(Boolean).join("\n"), 1999 - suffix.length) + suffix;
-}
-
-function isDiscordWebhook(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return (url.origin === "https://discord.com" || url.origin === "https://discordapp.com")
-      && !url.username && !url.password && url.pathname.startsWith("/api/webhooks/");
-  } catch {
-    return false;
-  }
-}
-
-function truncate(value: string, limit: number): string {
-  if (value.length <= limit) return value;
-  // Avoid splitting a surrogate pair when a title or reason includes a character outside the BMP.
-  return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
