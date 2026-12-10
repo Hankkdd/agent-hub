@@ -23,6 +23,8 @@ while you keep the final say on what gets merged.
   explicit saves and restores, and manual passage suggestions you review before accepting.
 - **Devices:** register machines for `list_hosts`, `ssh_exec` and `copy_file` over SSH,
   with per-device command and copy logs.
+- **Diagnostics:** let agents inspect a repository’s running service through operator-defined
+  read-only commands and Postgres queries.
 - **Video summaries:** fetch subtitles or transcribe audio, then read a summary with
   linked chapters and ask follow-up questions.
 - **Rule packs:** load repository rules with parameters and save a snapshot for each task.

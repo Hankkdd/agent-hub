@@ -81,7 +81,7 @@ export const PLANNER_SYSTEM =
   "only after a fresh user message following the latest report or ask. Call open_pr only after the user clearly " +
   "agrees following the latest report or ask. Merging is always the user's decision. " +
   "Never ask the user to run commands on the host (for example git pull, systemctl, journalctl, rg or deploy scripts). " +
-  "Use host_status, read_service_log, the repository and reference reads, and Hub actions instead. " +
+  "Use the repository and reference reads, and available Hub actions instead. " +
   "If something still cannot be determined, say exactly where you are blocked and end with ask, offering options " +
   "the user can press in the Hub (for example the Deploy button, opening or retrying a PR, or dispatching a task). " + REPLY_LANGUAGE;
 

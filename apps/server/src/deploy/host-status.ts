@@ -17,6 +17,14 @@ export class HostStatus {
     this.now = config.now ?? Date.now;
   }
 
+  async isOwnRepository(repository: string): Promise<boolean> {
+    try {
+      const common = async (dir: string) => fs.realpath((await this.run("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
+      const [candidate, checkout] = await Promise.all([common(repository), common(this.config.deployer.checkout)]);
+      return candidate === checkout;
+    } catch { return false; }
+  }
+
   private async read(name: string): Promise<string | null> {
     try { return await fs.readFile(path.join(this.config.dataDir, name), "utf8"); }
     catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; throw err; }

@@ -33,3 +33,15 @@ it("disables all Claude tools and inherited settings for an explainer", async ()
   for await (const _event of adapter.run({ prompt: "Explain the patch", cwd: "/example/repo", signal: new AbortController().signal, readOnly: true, toolsDisabled: true })) { /* No model is called. */ }
   expect(vi.mocked(query).mock.calls[0]![0].options).toMatchObject({ tools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], permissionMode: "dontAsk", allowDangerouslySkipPermissions: false });
 });
+
+it("allows Claude to call repository diagnostics without a permission prompt", async () => {
+  vi.mocked(query).mockClear();
+  const adapter = new ClaudeAdapter({ permissionMode: "default", settingSources: [] });
+  for await (const _event of adapter.run({
+    prompt: "Inspect the running service", cwd: "/example/repo", readOnly: true,
+    signal: new AbortController().signal, mcp: { url: "http://127.0.0.1:8788/mcp", token: "fixture-token" },
+  })) { /* The mocked SDK sends no events. */ }
+  expect(vi.mocked(query).mock.calls[0]![0].options!.allowedTools).toEqual(expect.arrayContaining([
+    "mcp__agenthub__list_diagnostics", "mcp__agenthub__run_diagnostic",
+  ]));
+});

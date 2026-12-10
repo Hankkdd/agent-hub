@@ -1,3 +1,4 @@
+import { validateDiagnostics } from "./diagnostic-settings";
 import { validateRuleSettings } from "./rule-packs";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -30,13 +31,14 @@ export function readRepoSettings(dataDir: string, repository: string): RepoSetti
     for (const [key, value] of Object.entries(entries)) {
       if (!path.isAbsolute(key) && key !== "~" && !key.startsWith("~/")) throw new Error(`repository path must be absolute: ${key}`);
       if (!object(value)) throw new Error(`${key}: expected a settings object`);
-      const allowed = ["base", "ticket", "branch", "commit", "prTitle", "prLanguage", "prTemplate", "testCommand", "toolchain", "agents", "documentsDir", "findings", "rules"];
+      const allowed = ["base", "ticket", "branch", "commit", "prTitle", "prLanguage", "prTemplate", "testCommand", "toolchain", "agents", "documentsDir", "findings", "rules", "diagnostics"];
       for (const name of Object.keys(value)) if (!allowed.includes(name)) throw new Error(`${key}: unknown setting ${name}`);
-      for (const name of allowed.filter((name) => name !== "ticket" && name !== "toolchain" && name !== "agents" && name !== "findings" && name !== "rules")) {
+      for (const name of allowed.filter((name) => name !== "ticket" && name !== "toolchain" && name !== "agents" && name !== "findings" && name !== "rules" && name !== "diagnostics")) {
         if (value[name] !== undefined && (typeof value[name] !== "string" || !(value[name] as string).trim() || /[\r\n\0]/.test(value[name] as string))) {
           throw new Error(`${key}: ${name} must be a nonempty single-line string`);
         }
       }
+      if (value.diagnostics !== undefined) validateDiagnostics(key, value.diagnostics);
       if (value.rules !== undefined) validateRuleSettings(key, value.rules);
       if (value.findings !== undefined) {
         const f = value.findings;
