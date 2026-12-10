@@ -1,4 +1,4 @@
-import type { KnownRepositories, RoomCreateInput, RoomMessageInput } from "@agent-hub/shared";
+import type { FolderListing, KnownRepositories, RoomCreateInput, RoomMessageInput } from "@agent-hub/shared";
 import type { SuggestionApi } from "./document-suggestions";
 import type { ImportSuggestionInput, SuggestionImportResult, SuggestionList, SuggestionDetail, SuggestionAcceptResult, SuggestionRejectResult } from "@agent-hub/shared";
 import type { CreateDocumentInput, UpdateDocumentInput, RestoreDocumentInput, DocumentDetail, DocumentList, DocumentRevisionList, DocumentRevision, DocumentWriteResult, DocumentErrorCode } from "@agent-hub/shared";
@@ -115,6 +115,7 @@ export interface HubClient extends SuggestionApi {
   /** What each agent offers, for the model picker (the server caches it for an hour). */
   models(): Promise<ModelCatalog>;
   quota(force?: boolean): Promise<QuotaResponse>;
+  browseFolders(path?: string): Promise<FolderListing>;
   repositories(): Promise<KnownRepositories>;
   repoSettings(path: string): Promise<RepoSettings | null>;
   /** Agent Hub's own SSH public key, for setting up a device. */
@@ -217,6 +218,7 @@ class HttpClient implements HubClient {
   quota(force = false): Promise<QuotaResponse> {
     return force ? this.post("/api/quota/refresh", {}) : this.get("/api/quota");
   }
+  browseFolders(path?: string): Promise<FolderListing> { return this.get(`/api/folders${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}`); }
   repositories(): Promise<KnownRepositories> { return this.get("/api/repositories"); }
   repoSettings(path: string): Promise<RepoSettings | null> {
     return this.get(`/api/repo-settings?path=${encodeURIComponent(path)}`);

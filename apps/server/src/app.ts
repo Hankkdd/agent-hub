@@ -5,6 +5,7 @@ import { GoogleAccount, GoogleError } from "./google/auth";
 import type { Deployer } from "./deploy/deployer";
 import { IssueCommentError } from "./core/issue-comments";
 import fs from "node:fs";
+import { browseFolders } from "./workspace/folder-browser";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
@@ -231,6 +232,11 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
   app.get("/api/quota", async (c) => { c.header("Cache-Control", "no-store"); return c.json(await hub.quota()); });
   app.post("/api/quota/refresh", async (c) => { c.header("Cache-Control", "no-store"); return c.json(await hub.quota(true)); });
   app.get("/api/models", async (c) => c.json(await hub.models()));
+  app.get("/api/folders", async (c) => {
+    c.header("Cache-Control", "no-store");
+    try { return c.json(await browseFolders(c.req.query("path"))); }
+    catch { return c.json({ error: "Folder unavailable" }, 400); }
+  });
   app.get("/api/repositories", (c) => { c.header("Cache-Control", "no-store"); return c.json(hub.knownRepositories()); });
   app.get("/api/repo-settings", async (c) => c.json(await hub.repoSettings(c.req.query("path") ?? "")));
   app.get("/api/tasks/:id", (c) => c.json(hub.getTask(c.req.param("id"))));
