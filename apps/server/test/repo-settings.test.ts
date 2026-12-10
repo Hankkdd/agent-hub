@@ -208,7 +208,8 @@ describe("team repository tasks", () => {
     expect(git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads")).toBe("main");
     expect(hub.getTask(task.id).workspace!.state).toBe("discarded");
     expect(snapshot()).toEqual(before);
-  });
+    // Covers the whole PR lifecycle with dozens of real git calls; CI runs take about 5 s, at vitest's default limit.
+  }, 15000);
 
   it("retries PR creation after a push without regenerating metadata or rewriting published history", async () => {
     configure();
