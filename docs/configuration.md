@@ -869,3 +869,28 @@ follow the [deployment runbook](runbook/deploy.md). Check the
 ### Browsing for a repository
 
 For plan, implement and review tasks, Browse folders starts at the Agent Hub service account's home directory. It shows immediate child folders (including hidden folders) and lets you select a Git repository root, including a worktree. Path and symlink checks restrict navigation to the canonical home directory and exclude links resolving outside it. These checks do not guarantee containment if another process moves an already-open directory outside home and back during a request: directory information could be read while it is outside. The Linux implementation requires `/proc/self/fd` to be mounted and accessible to the service account. Up to 200 accessible child directories are selected in filesystem order before sorting for display; a truncation notice appears when more are available. Known repositories and manual path entry remain available, including for repositories outside the home directory.
+
+### Suggesting a repository and test command
+
+For plan, implement and review, describe the task and leave the repository empty to use **Suggest
+repository**, or submit once to show suggestions. Hub proposes up to three repositories with a name,
+path and reason. Selecting one loads its settings and agent defaults. Submit again to create the task;
+suggestions never start a task automatically. If no match is found or the request fails, browse folders,
+search known repositories or enter a path manually.
+
+Candidates combine configured and previously used repositories with Git repositories (including
+worktrees) one or two directory levels below the service account's home. Discovery examines at most
+500 directories, skips hidden directories and `node_modules`, rejects symlinks leaving home and
+excludes Hub task worktrees. Profiles are cached for 60 seconds and contain the name, absolute path,
+origin basename and first 600 characters of README.md (or AGENTS.md). The default chat agent matches
+these profiles to the description in a tool-less, read-only run at low effort with a 60-second timeout.
+These pre-task runs have no invocation ledger entry because the ledger requires a persisted task.
+
+When there is no configured `testCommand`, the settings API returns `detectedTestCommand`, checking
+the repository root in order: a Makefile `test:` target (`make test`), go.mod (`go test ./...`), a
+package.json test script (`pnpm test` with pnpm-lock.yaml, otherwise `yarn test` with yarn.lock,
+otherwise `npm test`), Cargo.toml (`cargo test`), then pyproject.toml or pytest.ini (`pytest`). File
+reads reject symlinks leaving the repository. Implement and review pre-fill this value and label it
+**Detected** until you edit or clear it. Your field value is sent when creating the task; detection
+never overwrites a configured command or your edits. Hub never writes these suggestions to repos.json
+and never installs a detected command's toolchain; configure `toolchain` separately when needed.

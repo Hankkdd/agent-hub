@@ -1,3 +1,6 @@
+import { redactSecrets } from "./redact";
+import { RepositorySuggestionsService } from "./repository-suggestions";
+import { detectTestCommand } from "../workspace/repository-files";
 import { knownRepositories } from "./known-repositories";
 import { ROOM_BRIEF_MAX, ROOM_QUOTE_BYTES, ROOM_EXCHANGE_TEXT, type RoomCreateInput, type RoomMessageInput, type RoomQuote, type RoomSelection } from "@agent-hub/shared";
 import { Documents } from "./documents";
@@ -90,7 +93,7 @@ const { tasks, sessions, events, queuedMessages } = schema;
 
 export class HubError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409,
+    readonly status: 400 | 404 | 409 | 502,
     message: string,
   ) {
     super(message);
@@ -422,6 +425,30 @@ export class Hub {
   }
 
   // ---------- commands ----------
+
+  private repositorySuggestions?: RepositorySuggestionsService;
+
+  async suggestRepositories(message: string) {
+    this.repositorySuggestions ??= new RepositorySuggestionsService(this.opts.dataDir, () => this.knownRepositories());
+    const adapter = this.opts.agents[defaultAgent("chat")];
+    try {
+      if (!(await this.repositorySuggestions.profiles()).length) return { suggestions: [] };
+      if (!adapter) throw new Error("Default chat agent unavailable");
+      return await this.repositorySuggestions.suggest(message, adapter);
+    } catch (error) {
+      const token = await fs.promises.readFile(path.join(this.opts.dataDir, "token"), "utf8").catch(() => null);
+      const message = redactSecrets(error instanceof Error ? error.message : String(error), token).replace(/[\r\n\x85\u2028\u2029]+/g, " ");
+      console.warn(`Repository suggestion failed: ${message}`);
+      throw new HubError(502, "Repository suggestion failed; please retry");
+    }
+  }
+
+  async repoSettingsResponse(repository: string) {
+    const settings = await this.repoSettings(repository);
+    let root = repoPath(repository.trim());
+    if (fs.existsSync(root) && await isGitRepo(root)) root = (await git(root, ["rev-parse", "--show-toplevel"])).stdout.trim();
+    return { ...settings, detectedTestCommand: await detectTestCommand(root, settings?.testCommand) };
+  }
 
   knownRepositories() { return knownRepositories(this.opts.dataDir, this.listTasks()); }
 
