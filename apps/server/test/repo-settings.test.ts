@@ -438,9 +438,9 @@ describe("repository settings validation and API", () => {
   it("reads settings on every request, resolves repository roots, and reports bad configuration clearly", async () => {
     const { hub } = makeHub(); const app = createApp(hub, "test-token");
     const get = (repoPath: string) => app.request(`/api/repo-settings?path=${encodeURIComponent(repoPath)}`, { headers: { authorization: "Bearer test-token" } });
-    expect(await (await get(repo)).json()).toBeNull();
-    configure(); expect(await (await get(path.join(repo, ".github"))).json()).toEqual(settings);
-    configure({ testCommand: "make test" }); expect(await (await get(repo)).json()).toEqual({ testCommand: "make test" });
+    expect(await (await get(repo)).json()).toEqual({ detectedTestCommand: null });
+    configure(); expect(await (await get(path.join(repo, ".github"))).json()).toEqual({ ...settings, detectedTestCommand: null });
+    configure({ testCommand: "make test" }); expect(await (await get(repo)).json()).toEqual({ testCommand: "make test", detectedTestCommand: null });
     fs.writeFileSync(path.join(dataDir, "repos.json"), "{");
     const res = await get(repo); expect(res.status).toBe(400); expect(await res.json()).toMatchObject({ error: expect.stringContaining("Invalid repos.json") });
     await expect(hub.createTask(input())).rejects.toThrow(/Invalid repos.json/);
@@ -470,7 +470,7 @@ describe("repository settings validation and API", () => {
     const app = createApp(hub, "test-token");
     const response = await app.request(`/api/repo-settings?path=${encodeURIComponent(repo)}`, { headers: { authorization: "Bearer test-token" } });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ agents });
+    expect(await response.json()).toEqual({ agents, detectedTestCommand: null });
     configure({ agents: { reviewer: { agent: "unknown" } } });
     const invalid = await app.request(`/api/repo-settings?path=${encodeURIComponent(repo)}`, { headers: { authorization: "Bearer test-token" } });
     expect(invalid.status).toBe(400);
@@ -857,7 +857,7 @@ it.each([
     for (const [repository, expected] of [[repositoryA, settingsA], [repositoryB, settingsB]] as const) {
       const response = await app.request(`/api/repo-settings?path=${encodeURIComponent(repository)}`, { headers });
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(expected);
+      expect(await response.json()).toEqual({ ...expected, detectedTestCommand: null });
     }
     for (const workflow of ["plan", "implement", "review"] as const) {
       const response = await app.request("/api/tasks", { method: "POST", headers, body: JSON.stringify(input({ workflow, repoPath: repositoryA })) });

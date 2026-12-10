@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 const LIMIT = 200;
-const inside = (home: string, target: string) => target === home || target.startsWith(home === path.sep ? home : home + path.sep);
+export const inside = (home: string, target: string) => target === home || target.startsWith(home === path.sep ? home : home + path.sep);
 
 /** Open each canonical component without following links, anchored to the preceding descriptor. */
-async function openDirectory(home: string, target: string) {
+export async function openDirectory(home: string, target: string) {
   let handle = await open(home, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
     for (const part of path.relative(home, target).split(path.sep).filter(Boolean)) {
