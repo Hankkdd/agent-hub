@@ -447,6 +447,17 @@ describe("repository settings validation and API", () => {
     expect(hub.listTasks()).toEqual([]); expect(snapshot()).toEqual(before);
   });
 
+  it("rejects task creation when repository settings cannot be read", async () => {
+    fs.mkdirSync(path.join(dataDir, "repos.json"));
+    const { hub } = makeHub();
+    const app = createApp(hub, "test-token");
+    const response = await app.request(`/api/repo-settings?path=${encodeURIComponent(repo)}`, { headers: { authorization: "Bearer test-token" } });
+    expect(response.status).toBe(400);
+    await expect(hub.createTask(input())).rejects.toThrow(/Invalid repos.json/);
+    expect(hub.listTasks()).toEqual([]);
+    expect(snapshot()).toEqual(before);
+  });
+
   it.each([[], null, { relative: {} }, { "/example/repo": { base: "main" } }, { "/example/repo": { base: "origin/main..bad" } }, { "/example/repo": { base: "origin/main.lock" } }, { "/example/repo": { ticket: { required: true, pattern: "[" } } }, { "/example/repo": { unknown: true } }, { "/example/repo": { prTemplate: "../outside" } }, { "/example/repo": { commit: "{unknown}" } }, { "/example/repo": { branch: "{ticket}/{slug}" } }, { "/example/repo": { prLanguage: "invalid" } }])("validates the whole config even if this repo has no entry (%j)", (value) => {
     fs.writeFileSync(path.join(dataDir, "repos.json"), JSON.stringify(value));
     expect(() => readRepoSettings(dataDir, repo)).toThrow(/Invalid repos.json/);
