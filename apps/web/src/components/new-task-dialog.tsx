@@ -4,7 +4,7 @@ import type { GoogleStatus } from "@agent-hub/shared";
 import { containsDriveUrl } from "./google-dialog";
 import type { TranslationKey } from "@/i18n/en";
 import { t, useLanguage } from "@/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   EFFORT_LEVELS,
   type AgentKind,
@@ -13,7 +13,8 @@ import {
   type ModelChoice,
   type KnownRepositories,
   type NewTaskInput,
-  type RepoSettings,
+  type RepoSettingsResponse,
+  type RepositorySuggestions,
   type WorkflowId,
 } from "@agent-hub/shared";
 import { client } from "@/lib/client";
@@ -78,6 +79,20 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   const [repoPath, setRepoPath] = useState("");
   const [repositories, setRepositories] = useState<KnownRepositories | null>(null);
   const [repoSearch, setRepoSearch] = useState("");
+  const [suggestions, setSuggestions] = useState<RepositorySuggestions | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestionError, setSuggestionError] = useState(false);
+  const suggestionRequest = useRef(0);
+  useEffect(() => {
+    suggestionRequest.current++;
+  }, [props.open, repoPath, workflow]);
+  const selectRepo = (value: string) => {
+    suggestionRequest.current++;
+    setSuggestions(null);
+    setSuggesting(false);
+    setSuggestionError(false);
+    setRepoPath(value);
+  };
   const [maxRounds, setMaxRounds] = useState("3");
   const [testCommand, setTestCommand] = useState("");
   const [base, setBase] = useState("");
@@ -86,7 +101,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   const [issueChoice, setIssueChoice] = useState(initialIssueChoice);
   const issue = issueChoice.issue;
   const [ticket, setTicket] = useState("");
-  const [settingsResult, setSettingsResult] = useState<{ path: string; settings: RepoSettings | null; error?: string } | null>(null);
+  const [settingsResult, setSettingsResult] = useState<{ path: string; settings: RepoSettingsResponse | null; error?: string } | null>(null);
   const [mainEdited, setMainEdited] = useState(false);
   const [reviewerEdited, setReviewerEdited] = useState(false);
   const [testEdited, setTestEdited] = useState(false);
@@ -96,6 +111,9 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   useEffect(() => {
     if (!props.open) return;
+    setSuggestions(null);
+    setSuggesting(false);
+    setSuggestionError(false);
     setTicket(props.prefill?.ticket ?? "");
     setIssueChoice(initialIssueChoice(props.prefill));
     setEstimateFiles(String(props.prefill?.scopeEstimate?.maxFiles ?? ""));
@@ -148,9 +166,11 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
   }, [props.open, needsRepo, repoPath]);
   const settings = needsRepo && settingsResult?.path === repoPath.trim() ? settingsResult.settings : null;
   const settingsError = needsRepo && settingsResult?.path === repoPath.trim() ? settingsResult.error : undefined;
+  const detected = (workflow === "implement" || workflow === "review") ? settings?.detectedTestCommand : null;
+  const testLabel = t("newTask.testCommand") + (!testEdited && !settings?.testCommand && props.prefill?.testCommand === undefined && detected && testCommand === detected ? ` (${t("newTask.detected")})` : "");
   useEffect(() => {
-    if (!testEdited) setTestCommand(settings?.testCommand ?? props.prefill?.testCommand ?? "");
-  }, [settings, testEdited, props.prefill?.testCommand]);
+    if (!testEdited) setTestCommand(settings?.testCommand ?? props.prefill?.testCommand ?? detected ?? "");
+  }, [settings, testEdited, props.prefill?.testCommand, detected]);
   useEffect(() => {
     if (!props.open || (workflow !== "implement" && workflow !== "review")) return;
     const baseline = defaults(workflow);
@@ -166,6 +186,9 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
 
   // Changing workflows starts with that workflow's shared defaults.
   const changeWorkflow = (w: WorkflowId) => {
+    setSuggestions(null);
+    setSuggesting(false);
+    setSuggestionError(false);
     setWorkflow(w);
     setMainEdited(false);
     setReviewerEdited(false);
@@ -174,8 +197,25 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
     setReviewer(d.reviewer);
   };
 
+  const suggest = async () => {
+    const request = ++suggestionRequest.current;
+    setSuggesting(true);
+    setSuggestions(null);
+    setSuggestionError(false);
+    try {
+      const result = await client.suggestRepositories(message.trim());
+      if (request === suggestionRequest.current) setSuggestions(result);
+    } catch {
+      if (request === suggestionRequest.current) setSuggestionError(true);
+    } finally {
+      if (request === suggestionRequest.current) setSuggesting(false);
+    }
+  };
+  const canSuggest = needsRepo && !repoPath.trim() && !!message.trim();
   const submit = async () => {
-    if (!valid || busy) return;
+    if (busy || suggesting) return;
+    if (canSuggest) { await suggest(); return; }
+    if (!valid) return;
     setBusy(true);
     setError(null);
     try {
@@ -251,7 +291,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
                 <Field label={t("newTask.maxRounds")}>
                   <Input type="number" min={1} max={10} value={maxRounds} onChange={(e) => setMaxRounds(e.target.value)} />
                 </Field>
-                <Field label={t("newTask.testCommand")}>
+                <Field label={testLabel}>
                   <Input value={testCommand} onChange={(e) => { setTestEdited(true); setTestCommand(e.target.value); }} placeholder={t("newTask.testPlaceholder")} />
                 </Field>
               </div>
@@ -264,8 +304,8 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
             </Field>
           )}
 
-          {workflow === "implement" && settings && (
-            <Field label={t("newTask.testCommand")}>
+          {workflow === "implement" && (
+            <Field label={testLabel}>
               <Input value={testCommand} onChange={(e) => { setTestEdited(true); setTestCommand(e.target.value); }} placeholder={t("newTask.testPlaceholder")} />
             </Field>
           )}
@@ -278,16 +318,23 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
             <Field label={needsRepo ? t("newTask.repository") : t("newTask.directory")}>
               {needsRepo && <>
                 <Input aria-label={t("newTask.searchRepositories")} value={repoSearch} onChange={(e) => setRepoSearch(e.target.value)} placeholder={t("newTask.searchRepositories")} />
-                <select aria-label={t("newTask.knownRepositories")} size={3} value="" onChange={(e) => { if (e.target.value) setRepoPath(e.target.value); }} className="w-full rounded-md border bg-background p-1 text-sm">
+                <select aria-label={t("newTask.knownRepositories")} size={3} value="" onChange={(e) => { if (e.target.value) selectRepo(e.target.value); }} className="w-full rounded-md border bg-background p-1 text-sm">
                   <option value="">{t("newTask.chooseRepository")}</option>
                   {repositories?.repositories.filter((repo) => `${repo.name} ${repo.path}`.toLocaleLowerCase().includes(repoSearch.toLocaleLowerCase())).map((repo) => <option key={repo.path} value={repo.path}>{repo.name} — {repo.path}</option>)}
                 </select>
-                <FolderBrowser onSelect={setRepoPath} />
+                <FolderBrowser onSelect={selectRepo} />
                 {repositories?.error && <p role="alert" className="text-xs text-red-600">{t("newTask.repositoriesError")}</p>}
+              </>}
+              {canSuggest && <Button variant="outline" disabled={suggesting} onClick={() => void suggest()}>{t("newTask.suggestRepository")}</Button>}
+              {needsRepo && !repoPath.trim() && <>
+                {suggesting && <p role="status">{t("newTask.suggestingRepository")}</p>}
+                {suggestionError && <p role="alert">{t("newTask.suggestionError")}</p>}
+                {suggestions?.suggestions.length === 0 && <p role="status">{t("newTask.noMatchingRepository")}</p>}
+                {suggestions?.suggestions.slice(0, 3).map(repo => <Button className="h-auto flex-col items-start whitespace-normal text-left" variant="outline" key={repo.path} onClick={() => selectRepo(repo.path)}><span>{repo.name}</span><span>{repo.path}</span><span>{repo.reason}</span></Button>)}
               </>}
               <Input aria-label={needsRepo ? t("newTask.repository") : t("newTask.directory")}
                 value={repoPath}
-                onChange={(e) => setRepoPath(e.target.value)}
+                onChange={(e) => selectRepo(e.target.value)}
                 placeholder={workflow === "plan" ? t("newTask.planRepoPlaceholder") : needsRepo ? t("newTask.repoPlaceholder") : t("newTask.directoryPlaceholder")}
               />
             </Field>
@@ -323,7 +370,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
           <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={!valid || busy}>
+          <Button onClick={() => void submit()} disabled={(!valid && !canSuggest) || busy || suggesting}>
             {busy ? t("newTask.starting") : t("newTask.start")}
           </Button>
         </DialogFooter>

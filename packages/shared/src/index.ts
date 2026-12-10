@@ -838,3 +838,6 @@ export interface ClaudeLoginStatus {
 export interface KnownRepositories { repositories: { path: string; name: string }[]; error: boolean }
 
 export interface FolderListing { path: string; parent: string | null; directories: string[]; isGitRoot: boolean; truncated: boolean }
+
+export interface RepositorySuggestions { suggestions: { path: string; name: string; reason: string }[] }
+export type RepoSettingsResponse = RepoSettings & { detectedTestCommand: string | null };

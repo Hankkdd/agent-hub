@@ -238,7 +238,13 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
     catch { return c.json({ error: "Folder unavailable" }, 400); }
   });
   app.get("/api/repositories", (c) => { c.header("Cache-Control", "no-store"); return c.json(hub.knownRepositories()); });
-  app.get("/api/repo-settings", async (c) => c.json(await hub.repoSettings(c.req.query("path") ?? "")));
+  app.post("/api/repositories/suggest", async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body) || !("message" in body) || typeof body.message !== "string" || body.message.length < 1 || body.message.length > 20_000) throw new HubError(400, "Expected message (1-20000 characters)");
+    c.header("Cache-Control", "no-store");
+    return c.json(await hub.suggestRepositories(body.message));
+  });
+  app.get("/api/repo-settings", async (c) => c.json(await hub.repoSettingsResponse(c.req.query("path") ?? "")));
   app.get("/api/tasks/:id", (c) => c.json(hub.getTask(c.req.param("id"))));
   app.get("/api/tasks/:id/events", (c) => c.json(hub.events(c.req.param("id"))));
   app.get("/api/tasks/:id/usage", (c) => c.json(hub.usageSummary(c.req.param("id"))));

@@ -1,4 +1,4 @@
-import type { FolderListing, KnownRepositories, RoomCreateInput, RoomMessageInput } from "@agent-hub/shared";
+import type { FolderListing, KnownRepositories, RepositorySuggestions, RepoSettingsResponse, RoomCreateInput, RoomMessageInput } from "@agent-hub/shared";
 import type { SuggestionApi } from "./document-suggestions";
 import type { ImportSuggestionInput, SuggestionImportResult, SuggestionList, SuggestionDetail, SuggestionAcceptResult, SuggestionRejectResult } from "@agent-hub/shared";
 import type { CreateDocumentInput, UpdateDocumentInput, RestoreDocumentInput, DocumentDetail, DocumentList, DocumentRevisionList, DocumentRevision, DocumentWriteResult, DocumentErrorCode } from "@agent-hub/shared";
@@ -10,7 +10,7 @@ import type { IssueCommentEdit, IssueCommentVersion } from "@agent-hub/shared";
 import type { ChangeBriefingResponse, SwitchAgentInput } from "@agent-hub/shared";
 import { t } from "@/i18n";
 import { useSyncExternalStore } from "react";
-import type { QuotaResponse, DiffExplanationsResponse, FileContents, FileDiff, Host, ImageUpload, ModelCatalog, NewTaskInput, PrConfirmation, RepoSettings, RecoverAction, SshLogEntry, StreamMessage, TaskListSummary, Task, TaskEvent } from "@agent-hub/shared";
+import type { QuotaResponse, DiffExplanationsResponse, FileContents, FileDiff, Host, ImageUpload, ModelCatalog, NewTaskInput, PrConfirmation, RecoverAction, SshLogEntry, StreamMessage, TaskListSummary, Task, TaskEvent } from "@agent-hub/shared";
 
 /** Preserve ordinary Error messages while exposing optional machine-readable API failures. */
 export class HttpError extends Error {
@@ -117,7 +117,8 @@ export interface HubClient extends SuggestionApi {
   quota(force?: boolean): Promise<QuotaResponse>;
   browseFolders(path?: string): Promise<FolderListing>;
   repositories(): Promise<KnownRepositories>;
-  repoSettings(path: string): Promise<RepoSettings | null>;
+  suggestRepositories(message: string): Promise<RepositorySuggestions>;
+  repoSettings(path: string): Promise<RepoSettingsResponse>;
   /** Agent Hub's own SSH public key, for setting up a device. */
   publicKey(): Promise<{ keyPath: string; publicKey: string } | null>;
   subscribe(listener: () => void): () => void;
@@ -220,7 +221,8 @@ class HttpClient implements HubClient {
   }
   browseFolders(path?: string): Promise<FolderListing> { return this.get(`/api/folders${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}`); }
   repositories(): Promise<KnownRepositories> { return this.get("/api/repositories"); }
-  repoSettings(path: string): Promise<RepoSettings | null> {
+  suggestRepositories(message: string): Promise<RepositorySuggestions> { return this.post("/api/repositories/suggest", { message }); }
+  repoSettings(path: string): Promise<RepoSettingsResponse> {
     return this.get(`/api/repo-settings?path=${encodeURIComponent(path)}`);
   }
   private conn: Connection = "connecting";

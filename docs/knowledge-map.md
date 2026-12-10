@@ -174,7 +174,8 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Code:** [Git workspace](../apps/server/src/workspace/git.ts),
   [forge](../apps/server/src/workspace/forge.ts), [PR publishing](../apps/server/src/core/pull-requests.ts),
   [PR updates](../apps/server/src/core/pr-update.ts), [repository settings](../apps/server/src/core/repo-settings.ts),
-  [review workflow](../apps/server/src/core/workflows/review.ts).
+  [repository suggestions](../apps/server/src/core/repository-suggestions.ts),
+  [test command detection](../apps/server/src/workspace/repository-files.ts), [review workflow](../apps/server/src/core/workflows/review.ts).
 - **Dependencies:** Hub-owned Git operations, worker reports, verification results and human publication
   gates; [Git/Hub tests](../apps/server/test/hub.test.ts) and [PR update tests](../apps/server/test/pr-update.test.ts).
   Navigating here does not authorize commit, push, merge or publication.
