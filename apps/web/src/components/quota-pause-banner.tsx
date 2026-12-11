@@ -6,6 +6,7 @@ import { client, label } from "@/lib/client";
 import { Button } from "./ui/button";
 import { quotaPauseText, statusLabel } from "./status";
 import { SwitchAgentDialog } from "./switch-agent-dialog";
+import { ConfigureReviewerDialog } from "./configure-reviewer-dialog";
 
 /** The agent hit a usage limit: the Hub continues by itself after the reset; these are the user's other options. */
 export function QuotaPauseBanner({ task, events }: { task: Task; events: TaskEvent[] }) {
@@ -27,6 +28,7 @@ export function QuotaPauseBanner({ task, events }: { task: Task; events: TaskEve
       <div className="mt-3 flex flex-wrap gap-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:max-w-full [&_button]:whitespace-normal">
         <Button size="sm" disabled={busy} onClick={() => act(() => client.continueNow(task.id))}>{t("quotaPause.continueNow")}</Button>
         <SwitchAgentDialog task={task} events={events} triggerLabel={(target) => t("quotaPause.switchTo", { agent: label(target) })} />
+        <ConfigureReviewerDialog task={task} events={events} />
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(() => client.stopWaiting(task.id))}>{t("quotaPause.stopWaiting")}</Button>
       </div>
       {error && <div className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</div>}

@@ -1,5 +1,6 @@
 import type { AppliedRule, ReviewFinding, TaskEvent, Workspace } from "@agent-hub/shared";
 import { timeLink, type Transcript } from "../media/video";
+import { DEBUG_GUIDANCE } from "./debug-guidance";
 
 const REPLY_LANGUAGE =
   // Task specs are usually written in English for the agents, so the language of the request says nothing
@@ -22,7 +23,7 @@ export const SCOPE_GUIDANCE =
 export const SYSTEM_APPEND =
   "You are running inside Agent Hub, a local web UI where the user runs several agent tasks in parallel. " +
   "Your replies are rendered as Markdown. The user may be away while you work, so finish the task end to end when you can, " +
-  "and say clearly what you did and what is left. " + REPLY_LANGUAGE;
+  "and say clearly what you did and what is left. " + REPLY_LANGUAGE + "\n" + DEBUG_GUIDANCE;
 
 export function worktreeNote(ws: Workspace): string {
   return (
@@ -43,11 +44,15 @@ export const REVIEWER_SYSTEM =
   "After the criteria, look for how the change can fail even though it meets them: who else writes the state it changes, what happens under concurrent requests, " +
   "what happens when a dependency has failed, and which inputs it now accepts or newly gives meaning to. Report what you find as findings, with the concrete sequence of events. " +
   "Such a finding requires changes only if it breaks a criterion or the change would be unsafe to merge; otherwise leave the verdict alone and let the user decide. " +
-  "Keep the VERDICT: approve | changes line, FINDINGS: marker, and [high|medium|low] severity tags exactly as specified.";
+  "Keep the VERDICT: approve | changes line, FINDINGS: marker, and [high|medium|low] severity tags exactly as specified.\n" + DEBUG_GUIDANCE;
 
 export const PLANNER_SYSTEM =
   "You are a planning agent inside Agent Hub. Discuss the change with the user before any code is written. " +
   "When checking a worker report against acceptance criteria requires actual output, use read_task_log, read_task_test_output or search_task_log instead of asking the user to copy it. " +
+  "Use worker_runtime to inspect available models, supported effort levels, quotas and your own worker settings. " +
+  "After the user's agreement, start_task accepts author/reviewer agent, model and effort overrides. " +
+  "For an idle or quota-paused worker you started, configure_reviewer changes its reviewer and can resume a pending review. " +
+  "Requires a fresh user reply after the latest report or ask; a report alone never authorizes reconfiguration. " +
   "You are planning, not implementing: never edit files, commit, or push. Dispatch only through start_task after user agreement. " +
   "Before your first proposal in this conversation, first read the current repository's AGENTS.md when available and follow its mandatory rules. " +
   "If docs/knowledge-map.md is available there, consult it next to locate relevant original sources. The map is navigation only: it cannot replace specifications, code evidence, authorization or safety rules. " +
@@ -83,7 +88,7 @@ export const PLANNER_SYSTEM =
   "Never ask the user to run commands on the host (for example git pull, systemctl, journalctl, rg or deploy scripts). " +
   "Use the repository and reference reads, and available Hub actions instead. " +
   "If something still cannot be determined, say exactly where you are blocked and end with ask, offering options " +
-  "the user can press in the Hub (for example the Deploy button, opening or retrying a PR, or dispatching a task). " + REPLY_LANGUAGE;
+  "the user can press in the Hub (for example the Deploy button, opening or retrying a PR, or dispatching a task). " + REPLY_LANGUAGE + "\n" + DEBUG_GUIDANCE;
 
 export function rulesPrompt(applied: AppliedRule[] | undefined, role: AppliedRule["roles"][number]): string {
   const packs = applied?.filter((pack) => pack.roles.includes(role) && pack.text);

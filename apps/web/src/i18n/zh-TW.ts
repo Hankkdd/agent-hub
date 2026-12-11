@@ -1,6 +1,12 @@
 import type { TranslationKey } from "./en";
 
 export const zhTW: Record<TranslationKey, string> = {
+  "reviewer.configure": "更換審查者",
+  "reviewer.description": "選擇審查者與模型，原有審查紀錄會保留。若程式版本與需求相符，會直接接續尚未完成的審查。",
+  "reviewer.reason": "更換原因",
+  "reviewer.resume": "套用後繼續任務",
+  "reviewer.confirm": "套用審查設定",
+  "reviewer.saving": "套用設定中…",
   "claudeLogin.confirmLogout": "要登出 Hub 專用的 Claude 帳號嗎？",
   "claudeLogin.hostRuntime": "此登入供 AGENT_HUB_CLAUDE_RUNTIME=docker 使用；host 模式使用主機的 ~/.claude（請在主機執行 `claude auth login`）。",
   "claudeLogin.title": "Claude 登入",

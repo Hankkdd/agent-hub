@@ -383,14 +383,15 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
  * Agent, model and effort for one role, on one line. The models are the agent's own live list; the
  * effort choices are the ones the chosen model accepts, so a level it would ignore is never offered.
  */
-function AgentRow({ label, value, models, onChange, agents = taskAgents("review", false) }: { agents?: AgentKind[]; label: string; value: AgentChoice; models?: ModelChoice[]; onChange: (v: AgentChoice) => void }) {
+export function AgentRow({ label, value, models, onChange, agents = taskAgents("review", false), requireExplicitModelForEffort = false }: { agents?: AgentKind[]; label: string; value: AgentChoice; models?: ModelChoice[]; onChange: (v: AgentChoice) => void; requireExplicitModelForEffort?: boolean }) {
   useLanguage();
   // An agent's own "default" entry (Claude has one) names the default option instead of being listed twice.
   const builtinDefault = models?.find((m) => m.id === "default");
   const listed = (models ?? []).filter((m) => m.id !== "default");
   const chosen = value.model ? listed.find((m) => m.id === value.model) : builtinDefault;
   const levels = chosen ? chosen.effortLevels : [...EFFORT_LEVELS];
-  const noEffort = !!chosen && !chosen.effortLevels?.length;
+  const defaultEffort = requireExplicitModelForEffort && !value.model.trim();
+  const noEffort = defaultEffort || (requireExplicitModelForEffort && !chosen) || (!!chosen && !chosen.effortLevels?.length);
 
   const pickModel = (id: string) => {
     const model = id === DEFAULT_MODEL ? "" : id;
@@ -443,11 +444,11 @@ function AgentRow({ label, value, models, onChange, agents = taskAgents("review"
         <Field label={t("newTask.effort")} className="max-sm:col-span-2">
           <Select value={noEffort ? "__none" : value.effort} onValueChange={(v) => onChange({ ...value, effort: v as EffortLevel })} disabled={noEffort}>
             <SelectTrigger className="w-full">
-              <SelectValue />
+              <SelectValue>{defaultEffort ? t("common.default") : undefined}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {noEffort ? (
-                <SelectItem value="__none">{t("newTask.noEffort")}</SelectItem>
+                <SelectItem value="__none">{defaultEffort ? t("common.default") : t("newTask.noEffort")}</SelectItem>
               ) : (
                 (levels ?? EFFORT_LEVELS).map((e) => (
                   <SelectItem key={e} value={e}>

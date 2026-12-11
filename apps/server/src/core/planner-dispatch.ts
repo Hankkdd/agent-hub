@@ -1,7 +1,7 @@
 import type {
-  NewTaskInput, PrRevision, PrUpdate, PrConfirmation, RepoSettings, Task, TaskEvent, TaskEventPayload, TaskReport, Workspace,
+  NewTaskInput, PrRevision, PrUpdate, PrConfirmation, RepoSettings, Task, TaskEvent, TaskEventPayload, TaskReport, Workspace, WorkerOverrides,
 } from "@agent-hub/shared";
-import { scopeExceeded } from "@agent-hub/shared";
+import { scopeExceeded, defaultAgent } from "@agent-hub/shared";
 import { randomUUID } from "node:crypto";
 import type { PlanningTools } from "../tools/mcp";
 import type { Forge } from "../workspace/forge";
@@ -22,6 +22,7 @@ export interface PlannerDispatchDeps {
   }): void;
   transaction(action: () => void): void;
   createTask(input: NewTaskInput, validate?: () => void): Promise<Task>;
+  validateWorkerOverrides?(input: WorkerOverrides): Promise<void>;
   sendMessage(taskId: string, text: string): void;
   repoSettings(repoPath: string): Promise<RepoSettings | null>;
   isBusy(taskId: string): boolean;
@@ -72,13 +73,29 @@ export class PlannerDispatch {
     return { taskId, title: task.title };
   }
 
-  async startPlannedTask(plan: Task, proposalId?: string, overrides: Pick<NewTaskInput, "issue" | "issueCompletion"> = {}, validate?: () => void): Promise<{ taskId: string; title: string }> {
+  configurableWorker(plan: Task, id: string, authorize = false): Task {
+    const task = this.deps.getTask(id);
+    const history = this.deps.events(plan.id);
+    const started = history.find(e => e.type === "task_started" && e.task === id);
+    if (plan.workflow !== "plan" || task.options.reportsTo !== plan.id || !started) throw new HubError(409, "This task was not started by this planning conversation");
+    if (authorize) {
+      const report = history.filter(e => e.type === "task_report" && e.report.taskId === id).at(-1);
+      this.requireUserReply(plan.id, report?.seq ?? started.seq);
+    }
+    return task;
+  }
+
+  async startPlannedTask(plan: Task, proposalId?: string, overrides: WorkerOverrides = {}, validate?: () => void): Promise<{ taskId: string; title: string }> {
     const proposal = this.deps.events(plan.id).filter((e) => e.type === "task_proposal" && !e.startedTaskId && (!proposalId || e.id === proposalId)).at(-1);
     if (proposal?.type !== "task_proposal") throw new HubError(409, "No unstarted proposal in this planning task");
     this.requireUserReply(plan.id, proposal.seq);
     const settings = await this.deps.repoSettings(plan.cwd!);
-    const author = settings?.agents?.author;
-    const reviewer = settings?.agents?.reviewer;
+    const defaultsAuthor = settings?.agents?.author;
+    const defaultsReviewer = settings?.agents?.reviewer;
+    const author = overrides.agent && overrides.agent !== (defaultsAuthor?.agent ?? defaultAgent("review", "author")) ? { agent: overrides.agent } : defaultsAuthor;
+    const reviewer = overrides.reviewer && overrides.reviewer !== (defaultsReviewer?.agent ?? defaultAgent("review", "reviewer")) ? { agent: overrides.reviewer } : defaultsReviewer;
+    await this.deps.validateWorkerOverrides?.({ ...overrides, agent: overrides.agent ?? author?.agent ?? defaultAgent("review", "author"), reviewer: overrides.reviewer ?? reviewer?.agent ?? defaultAgent("review", "reviewer"),
+      model: overrides.model ?? (overrides.effort ? author?.model : undefined), reviewerModel: overrides.reviewerModel ?? (overrides.reviewerEffort ? reviewer?.model : undefined) });
     const task = await this.deps.createTask({
       workflow: "review", title: proposal.title, message: proposal.spec, repoPath: plan.cwd!,
       testCommand: proposal.testCommand, ticket: proposal.ticket, base: proposal.base ?? plan.options.planCheckout?.ref, scopeEstimate: proposal.scopeEstimate,
@@ -148,7 +165,7 @@ export class PlannerDispatch {
     if (!parent) return;
     if (this.deps.events(parent.id).some((e) => e.type === "task_report" && e.report.taskId === task.id && e.report.finalSeq === finalSeq)) return;
     const history = this.deps.events(task.id).filter((e) => e.seq <= finalSeq);
-    const request = history.filter((e) => e.type === "user_message" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
+    const request = history.filter((e) => e.type === "user_message" || e.type === "reviewer_configured" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
     const update = history.at(-1)?.type === "pr_update" ? (history.at(-1) as Extract<TaskEvent, { type: "pr_update" }>).update : undefined;
     const stop = !update && history.at(-1)?.type !== "pr_conflict" ? history.find(e => e.seq === request && e.type === "review_no_progress") : undefined;
     const review = history.filter((e) => e.type === "review_result" && (update ? e.operationId === update.id : e.seq > request)).at(-1);

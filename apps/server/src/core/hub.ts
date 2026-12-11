@@ -38,7 +38,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { and, asc, desc, eq, inArray, notInArray, max, sql } from "drizzle-orm";
-import { activeMainSession, defaultAgent, defaultEffort, defaultModel, validateScopeEstimate, type InvocationEndReason } from "@agent-hub/shared";
+import { activeMainSession, activeReviewerSession, EFFORT_LEVELS, defaultAgent, defaultEffort, defaultModel, validateScopeEstimate, type InvocationEndReason, type ConfigureReviewerInput, type WorkerOverrides } from "@agent-hub/shared";
 import type {
   SwitchAgentInput,
   HandoffOperation,
@@ -281,6 +281,7 @@ export class Hub {
       kick: (id) => this.kick(id),
       recovering: () => this.recovering,
       readyForPr: (task) => this.readyForPr(task),
+      validateWorkerOverrides: (input) => this.validateWorkerOverrides(input),
       idleWorkspace: (task) => this.idleWorkspace(task),
       preparePrDraft: (id) => this.preparePrDraft(id),
       openPr: (id, confirmation) => this.openPr(id, confirmation),
@@ -711,7 +712,7 @@ export class Hub {
     const history = this.events(task.id);
     const end = history.filter((e) => e.type === "task_end").at(-1);
     if (checkEnd && end?.type === "task_end" && end.outcome !== "ready") return false;
-    const request = history.filter((e) => e.type === "user_message" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
+    const request = history.filter((e) => e.type === "user_message" || e.type === "reviewer_configured" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
     const review = history.filter((e) => e.type === "review_result" && e.seq > request).at(-1);
     const test = history.filter((e) => e.type === "test_result" && e.seq > request).at(-1);
     const committed = history.filter((e) => e.type === "diff_snapshot" && e.seq > request).at(-1);
@@ -830,6 +831,79 @@ export class Hub {
   }
 
   /** Auxiliary calls reserve a normal concurrency slot without running a workflow. */
+  async validateWorkerOverrides(input: WorkerOverrides): Promise<void> {
+    for (const [agent, model, effort] of [[input.agent, input.model, input.effort], [input.reviewer, input.reviewerModel, input.reviewerEffort]] as const) {
+      if (agent !== undefined && !["claude", "codex"].includes(agent)) throw new HubError(400, "Worker agents must be Claude or Codex");
+      if (effort !== undefined && !EFFORT_LEVELS.includes(effort)) throw new HubError(400, "Invalid effort");
+      if (model !== undefined && (typeof model !== "string" || model.length > 200)) throw new HubError(400, "Invalid model");
+      if (agent && !this.opts.agents[agent]) throw new HubError(400, "Agent is not connected");
+      if (effort && !model?.trim()) throw new HubError(400, "Specify a model when selecting effort");
+      if (model?.trim()) {
+        if (!agent) throw new HubError(400, "Specify the agent when selecting a model");
+        const choice = (await this.models())[agent]?.find(m => m.id === model.trim());
+        if (!choice) throw new HubError(400, "Model is unavailable; refresh the model catalogue");
+        if (effort && !choice.effortLevels?.includes(effort)) throw new HubError(400, "Effort is not supported by this model");
+      }
+    }
+  }
+
+  async configureReviewer(taskId: string, input: ConfigureReviewerInput, validate?: () => void): Promise<Task> {
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(k => !["expectedSessionId", "agent", "model", "effort", "reason", "resume"].includes(k)) ||
+      typeof input.expectedSessionId !== "string" || !input.expectedSessionId ||
+      typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000 ||
+      !["claude", "codex"].includes(input.agent) || (input.effort !== undefined && !EFFORT_LEVELS.includes(input.effort)) ||
+      (input.resume !== undefined && typeof input.resume !== "boolean")) throw new HubError(400, "Invalid reviewer configuration");
+    const check = () => {
+      validate?.();
+      const task = this.getTask(taskId);
+      const reviewer = activeReviewerSession(task);
+      if (task.workflow !== "review" || !reviewer || reviewer.id !== input.expectedSessionId) throw new HubError(409, "Reviewer changed; refresh before configuring");
+      this.idleWorkspace(task);
+      if (this.shuttingDown || !(task.status === "idle" || (task.status === "paused" && !!task.options.quotaPause)) ||
+        task.sessions.some(s => s.status === "running") ||
+        (this.hasQueued(taskId) && task.status !== "paused") || lastPrUpdate(this.events(taskId))?.owned ||
+        this.events(taskId).some(e => e.type === "waiting_user" && !e.answer))
+        throw new HubError(409, "Stop or finish the active operation before configuring the reviewer");
+      return { task, reviewer };
+    };
+    check();
+    await this.validateWorkerOverrides({ reviewer: input.agent, reviewerModel: input.model, reviewerEffort: input.effort });
+    const { task, reviewer } = check();
+    const id = randomUUID();
+    const messages: StreamMessage[] = [];
+    this.commitMessages = messages;
+    try {
+      this.db.transaction(() => {
+        this.db.insert(sessions).values({ id, taskId, role: "reviewer", agent: input.agent, model: input.model?.trim() || null,
+          effort: input.effort ?? null, sdkThreadId: null, status: "idle" }).run();
+        this.append(taskId, id, { type: "reviewer_configured", previousSessionId: reviewer.id, agent: input.agent,
+          model: input.model?.trim() || null, effort: input.effort ?? null, reason: redactSecrets(input.reason.trim(), null) });
+        // Old sessions remain immutable evidence of who produced earlier reviews.
+        const { quotaPause, ...rest } = task.options;
+        this.db.update(tasks).set({ options: { ...rest, activeReviewerSessionId: id,
+          ...(quotaPause && (quotaPause.agent !== reviewer.agent || !input.resume) ? { quotaPause } : {}) } }).where(eq(tasks.id, taskId)).run();
+        if (task.status === "paused" && input.resume && quotaPause?.agent === reviewer.agent)
+          this.setStatus(taskId, "idle", null);
+      });
+    } finally { this.commitMessages = undefined; }
+    for (const message of messages) this.emit(message);
+    this.publishTask(taskId);
+    if (input.resume && this.getTask(taskId).status !== "paused") this.queueReviewResume(taskId);
+    return this.getTask(taskId);
+  }
+
+  private queueReviewResume(taskId: string): void {
+    if (!this.hasQueued(taskId)) {
+      this.db.transaction(() => {
+        const event = this.append(taskId, null, { type: "review_resume" });
+        this.db.insert(queuedMessages).values({ id: randomUUID(), taskId, eventId: event.id,
+          text: "Continue the pending review against the current requirements and source.", images: [], createdAt: new Date().toISOString() }).run();
+      });
+    }
+    this.kick(taskId);
+  }
+
   switchAgent(taskId: string, input: SwitchAgentInput): Promise<Task> {
     if (!input || Object.keys(input).length !== 2 ||
       !["codex", "claude", "gemini"].includes(input.target) || typeof input.expectedSessionId !== "string" ||
@@ -1255,6 +1329,7 @@ export class Hub {
       this.setStatus(taskId, "idle", null);
     });
     if (this.hasQueued(taskId)) this.kick(taskId);
+    else if (task.workflow === "review") this.queueReviewResume(taskId);
     else this.sendMessage(taskId, continuePrompt(this.events(taskId)));
   }
 
@@ -1636,12 +1711,12 @@ export class Hub {
       if (ended || asked || agentAc.signal.aborted) throw new Error("This turn has ended");
       return render(worker, this.events(worker.id), token);
     };
-    const repository = task.workspace?.repoPath ?? task.cwd;
+    const repository = task.workspace?.repoPath ?? (task.cwd === path.join(this.opts.dataDir, "scratch", task.id) ? null : task.cwd);
     const ownRepository = task.workflow === "plan" && !!repository && !!await this.opts.hostStatus?.isOwnRepository?.(repository);
     let diagnostics: Diagnostics | undefined;
     if (repository && ["plan", "implement", "review", "chat"].includes(task.workflow) && session.agent !== "gemini" && !o.toolsDisabled) {
       const candidate = new Diagnostics(this.opts.dataDir, repository, task.id);
-      try { if (candidate.list().length) diagnostics = candidate; }
+      try { candidate.list(); diagnostics = candidate; }
       catch { /* Invalid settings cannot grant new host commands; existing grants validate again on every call. */ }
     }
     const planning: PlanningTools | undefined = task.workflow === "plan" ? {
@@ -1671,6 +1746,17 @@ export class Hub {
         askTimer = setTimeout(abortAgent, 0);
       },
       messageTask: (id, text) => this.plannerDispatch.messagePlannedTask(task, id, text),
+      workerRuntime: async (id) => {
+        if (ended || asked || agentAc.signal.aborted) throw new Error("This turn has ended");
+        const workers = id ? [this.plannerDispatch.configurableWorker(task, id)] : this.listTasks().filter(t => t.options.reportsTo === task.id);
+        return { models: await this.models(), quota: await this.quota(), workers: workers.map(t => ({ task: t.id, title: t.title,
+          status: t.status, quotaPause: t.options.quotaPause, reviewer: activeReviewerSession(t),
+          author: t.sessions.find(s => s.role === "author") })) };
+      },
+      configureReviewer: (id, input) => this.configureReviewer(id, input, () => {
+        if (ended || asked || agentAc.signal.aborted) throw new Error("This turn has ended");
+        this.plannerDispatch.configurableWorker(task, id, true);
+      }),
       startTask: (proposal, overrides) => this.plannerDispatch.startPlannedTask(task, proposal, overrides, () => {
         if (ended || asked || agentAc.signal.aborted) throw new Error("This turn has ended");
       }),
@@ -1790,7 +1876,7 @@ export class Hub {
         effort: session.effort ?? undefined,
         systemPrompt: o.systemPrompt + (eligibleFinding ? SCOPE_GUIDANCE : "") + (task.workflow === "plan" ?
           (ownRepository ? "\nUse host_status and read_service_log to inspect Agent Hub's own running service." : "") +
-          (diagnostics ? "\nUse list_diagnostics and run_diagnostic for read-only, operator-defined probes of this repository's running service. For postgres, pass a single SELECT statement. Prefer these tools over asking the user to read logs or query the database." : "") : ""),
+          "" : ""),
         turnContext: task.workflow === "plan" ? [o.turnContext,
           `Saved planning issue default: ${JSON.stringify(this.getTask(task.id).options.planningIssue ?? null)}. Omitted proposal issue inherits this default; null detaches only that proposal.`].filter(Boolean).join("\n\n") : o.turnContext,
         images: turnImages.length ? turnImages : undefined,
@@ -1954,7 +2040,7 @@ export class Hub {
   }
 
   private session(task: Task, role: Session["role"]): Session {
-    const s = role === "main" && (task.workflow === "chat" || task.workflow === "plan") ? activeMainSession(task) : task.sessions.find((x) => x.role === role);
+    const s = role === "reviewer" ? activeReviewerSession(task) : role === "main" && (task.workflow === "chat" || task.workflow === "plan") ? activeMainSession(task) : task.sessions.find((x) => x.role === role);
     if (!s) throw new Error(`task ${task.id} has no ${role} session`);
     return s;
   }
@@ -2068,6 +2154,8 @@ export class Hub {
   private toTask(row: typeof tasks.$inferSelect): Task {
     const rows = this.db.select().from(sessions).where(and(eq(sessions.taskId, row.id))).all();
     const options = { ...((row.options as TaskOptions | null) ?? {}) };
+    const reviewerConfig = this.db.select().from(events).where(and(eq(events.taskId, row.id), eq(events.type, "reviewer_configured"))).orderBy(desc(events.seq)).limit(1).get();
+    if (reviewerConfig?.sessionId) options.activeReviewerSessionId = reviewerConfig.sessionId;
     const latestDraft = this.db.select().from(events).where(and(eq(events.taskId, row.id), eq(events.type, "pr_draft"))).orderBy(desc(events.seq)).limit(1).get();
     const publication = latestDraft?.payload as { issueLink?: TaskOptions["prIssueLink"] } | undefined;
     if (publication?.issueLink) options.prIssueLink = publication.issueLink;

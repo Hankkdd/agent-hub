@@ -18,9 +18,16 @@ export function validateDiagnostics(repository: string, value: unknown): asserts
     if (!line(d.description, 300)) bad("description must be a single-line string of 1-300 characters");
     if (d.timeoutSeconds !== undefined && (!Number.isInteger(d.timeoutSeconds) || (d.timeoutSeconds as number) < 1 || (d.timeoutSeconds as number) > 120)) bad("timeoutSeconds must be an integer from 1 to 120");
     const kind = d.kind ?? "command";
-    if (d.kind !== undefined && d.kind !== "command" && d.kind !== "postgres") bad("kind must be command or postgres");
-    const allowed = kind === "postgres" ? ["kind", "description", "timeoutSeconds", "container", "database", "user"] : ["kind", "description", "timeoutSeconds", "argv", "params"];
+    if (d.kind !== undefined && !["command", "postgres", "discord"].includes(d.kind as string)) bad("kind must be command, postgres or discord");
+    const common = ["kind", "description", "timeoutSeconds", "evidence", "limitations", "guidance"];
+    const allowed = [...common, ...(kind === "postgres" ? ["container", "database", "user"] : kind === "discord" ? ["credential", "channels"] : ["argv", "params"])];
     for (const key of Object.keys(d)) if (!allowed.includes(key)) bad(`unknown key ${key}`);
+    for (const key of ["evidence", "limitations", "guidance"]) if (d[key] !== undefined && !line(d[key], 2000)) bad(`${key} must be a single line of 1-2000 characters`);
+    if (kind === "discord") {
+      if (typeof d.credential !== "string" || !/^[a-z][a-z0-9-]{0,59}$/.test(d.credential)) bad("invalid credential profile");
+      if (!Array.isArray(d.channels) || !d.channels.length || d.channels.length > 20 || d.channels.some(c => typeof c !== "string" || !/^[0-9]{1,20}$/.test(c))) bad("channels must contain 1-20 Discord channel IDs");
+      continue;
+    }
     if (kind === "postgres") {
       for (const key of ["container", "database", "user"]) if (typeof d[key] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(d[key] as string)) bad(`invalid ${key}`);
       continue;

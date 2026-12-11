@@ -7,7 +7,7 @@ import type { ClaudeLoginStatus, AntigravityStatus, AntigravitySession, Antigrav
 import type { GoogleStatus } from "@agent-hub/shared";
 import type { DeployStatus } from "@agent-hub/shared";
 import type { IssueCommentEdit, IssueCommentVersion } from "@agent-hub/shared";
-import type { ChangeBriefingResponse, SwitchAgentInput } from "@agent-hub/shared";
+import type { ChangeBriefingResponse, SwitchAgentInput, ConfigureReviewerInput } from "@agent-hub/shared";
 import { t } from "@/i18n";
 import { useSyncExternalStore } from "react";
 import type { QuotaResponse, DiffExplanationsResponse, FileContents, FileDiff, Host, ImageUpload, ModelCatalog, NewTaskInput, PrConfirmation, RecoverAction, SshLogEntry, StreamMessage, TaskListSummary, Task, TaskEvent } from "@agent-hub/shared";
@@ -76,6 +76,7 @@ export interface HubClient extends SuggestionApi {
   deploy(sha: string): Promise<DeployStatus>;
   issueComment(taskId: string, action: "edit" | "confirm" | "reconcile", input: IssueCommentVersion | IssueCommentEdit): Promise<void>;
   switchAgent(taskId: string, input: SwitchAgentInput): Promise<void>;
+  configureReviewer(taskId: string, input: ConfigureReviewerInput): Promise<void>;
   connection(): Connection;
   listTasks(): Task[];
   taskSummaries(): TaskListSummary[];
@@ -214,6 +215,9 @@ class HttpClient implements HubClient {
   async switchAgent(taskId: string, input: SwitchAgentInput): Promise<void> {
     // SSE/snapshot owns the projection; a late command response must not replace newer state.
     await this.post(`/api/tasks/${taskId}/switch-agent`, input);
+  }
+  async configureReviewer(taskId: string, input: ConfigureReviewerInput): Promise<void> {
+    await this.post(`/api/tasks/${taskId}/reviewer`, input);
   }
   async retryFindingExport(taskId: string): Promise<void> { await this.post(`/api/tasks/${taskId}/findings/retry`, {}); }
   quota(force = false): Promise<QuotaResponse> {

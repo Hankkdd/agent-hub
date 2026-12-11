@@ -1,4 +1,10 @@
 export const en = {
+  "reviewer.configure": "Change reviewer",
+  "reviewer.description": "Choose a reviewer and model. Previous reviews remain in history. A pending review continues directly when its source and requirements still match.",
+  "reviewer.reason": "Reason for changing",
+  "reviewer.resume": "Continue the task after changing",
+  "reviewer.confirm": "Apply reviewer settings",
+  "reviewer.saving": "Applying settings…",
   "claudeLogin.confirmLogout": "Sign out of the Hub-owned Claude login?",
   "claudeLogin.hostRuntime": "This login is used when AGENT_HUB_CLAUDE_RUNTIME=docker; host mode uses the host's ~/.claude (run `claude auth login` on the host).",
   "claudeLogin.title": "Claude login",

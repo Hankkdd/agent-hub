@@ -1,6 +1,7 @@
 import { VideoAnalysisPanel } from "./video-analysis";
 import { TaskUsage } from "./task-usage";
-import { activeMainSession } from "@agent-hub/shared";
+import { activeMainSession, activeReviewerSession } from "@agent-hub/shared";
+import { ConfigureReviewerDialog } from "./configure-reviewer-dialog";
 import { SwitchAgentDialog } from "./switch-agent-dialog";
 import { t, useLanguage } from "@/i18n";
 import { useRef, useState } from "react";
@@ -48,7 +49,7 @@ export function TaskView({ task, onSelectTask, onBack }: { onBack: () => void; t
           {pack.tag} · {pack.sha256.slice(0, 7)}
         </Badge>
       ))}
-      {task.sessions.filter((s) => !["chat", "plan"].includes(task.workflow) || s.id === activeMainSession(task)?.id).map((s) => (
+      {task.sessions.filter((s) => (s.role !== "reviewer" || s.id === activeReviewerSession(task)?.id) && (!["chat", "plan"].includes(task.workflow) || s.id === activeMainSession(task)?.id)).map((s) => (
         <Badge key={s.id} variant="secondary" className="h-5 px-1.5 text-[11px]" title={t("task.sessionTitle", { agent: label(s.agent), model: s.model ? ` (${s.model})` : "", effort: effortLabel(s.effort) })}>
           {label(s.agent)}
           {s.role !== "main" && ` · ${roleLabel(s.role)}`}
@@ -64,6 +65,7 @@ export function TaskView({ task, onSelectTask, onBack }: { onBack: () => void; t
   const actions = (
     <>
       <SwitchAgentDialog task={task} events={events} />
+      <ConfigureReviewerDialog task={task} events={events} />
       {task.workflow === "video" && (
         <Button size="sm" variant="outline" asChild>
           {/* Same origin, so the auth cookie goes along; the browser shows the Markdown as text. */}

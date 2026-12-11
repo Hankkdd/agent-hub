@@ -87,8 +87,13 @@ export interface DiagnosticParam {
 export type Diagnostic = {
   description: string;
   timeoutSeconds?: number;
+  /** Operator-owned evidence boundaries and investigation instructions. */
+  evidence?: string;
+  limitations?: string;
+  guidance?: string;
 } & ({ kind?: "command"; argv: string[]; params?: Record<string, DiagnosticParam> } |
-  { kind: "postgres"; container: string; database: string; user: string });
+  { kind: "postgres"; container: string; database: string; user: string } |
+  { kind: "discord"; credential: string; channels: string[] });
 
 export interface RepoSettings {
   diagnostics?: Record<string, Diagnostic>;
@@ -203,6 +208,7 @@ export interface TaskOptions {
   quotaPause?: { agent: AgentKind; resetsAt: string | null; since: string };
   activeMainSessionId?: string;
   mainHandoffId?: string;
+  activeReviewerSessionId?: string;
   scopeEstimate?: ScopeEstimate;
   findingProject?: string;
   findingExport?: { documentsDir: string; owner: string };
@@ -257,7 +263,23 @@ export function activeMainSession(task: Task): Session | undefined {
   return main.length === 1 ? main[0] : undefined;
 }
 
+export function activeReviewerSession(task: Task): Session | undefined {
+  if (task.options.activeReviewerSessionId !== undefined)
+    return task.sessions.find(s => s.id === task.options.activeReviewerSessionId && s.role === "reviewer");
+  const reviewers = task.sessions.filter(s => s.role === "reviewer");
+  return reviewers.length === 1 ? reviewers[0] : undefined;
+}
+
 export interface SwitchAgentInput { target: AgentKind; expectedSessionId: string }
+export type WorkerOverrides = Pick<NewTaskInput, "issue" | "issueCompletion" | "agent" | "model" | "effort" | "reviewer" | "reviewerModel" | "reviewerEffort">;
+export interface ConfigureReviewerInput {
+  expectedSessionId: string;
+  agent: "claude" | "codex";
+  model?: string;
+  effort?: EffortLevel;
+  reason: string;
+  resume?: boolean;
+}
 export interface HandoffSummary {
   goals: string; decisions: string; constraints: string; completed: string;
   pending: string; uncertainty: string; references: number[];
@@ -550,6 +572,8 @@ export type TaskEventPayload =
   | { type: "review_result"; operationId?: string; sha?: string; round: number; verdict: "approve" | "changes"; findings: ReviewFinding[] }
   | { type: "review_checkpoint"; sha: string; requestsHash: string; round: number; progress?: ReviewProgressBasis }
   | ({ type: "review_no_progress" } & ReviewNoProgress)
+  | { type: "review_resume" }
+  | { type: "reviewer_configured"; previousSessionId: string; agent: "claude" | "codex"; model: string | null; effort: EffortLevel | null; reason: string }
   | { type: "pr_conflict"; revision: PrRevision; state: "conflicting" | "resolved" | "changed" }
   | { type: "pr_update_authorized"; task: string; action?: "abandon"; operationId?: string }
   | { type: "pr_update"; update: PrUpdate }

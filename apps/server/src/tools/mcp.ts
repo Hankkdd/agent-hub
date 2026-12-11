@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { FindingInput, FindingSummary, PlannerAsk, TaskProposal } from "@agent-hub/shared";
+import { EFFORT_LEVELS, type ConfigureReviewerInput, type WorkerOverrides, type Task, type FindingInput, type FindingSummary, type PlannerAsk, type TaskProposal } from "@agent-hub/shared";
 import type { Issue, IssueState, IssueSummary } from "../workspace/forge";
 import type { E3Tools } from "./e3";
 import { type Hosts } from "./hosts";
@@ -24,7 +24,9 @@ export interface PlanningTools {
   ask: (question: PlannerAsk) => Promise<void>;
   messageTask: (task: string, text: string) => Promise<{ taskId: string; title: string }>;
   proposeTask: (proposal: Omit<TaskProposal, "startedTaskId" | "issue"> & { issue?: number | null }) => Promise<void>;
-  startTask: (proposal?: string, overrides?: Pick<import("@agent-hub/shared").NewTaskInput, "issue" | "issueCompletion">) => Promise<{ taskId: string; title: string }>;
+  startTask: (proposal?: string, overrides?: WorkerOverrides) => Promise<{ taskId: string; title: string }>;
+  workerRuntime?: (task?: string) => Promise<unknown>;
+  configureReviewer?: (task: string, input: ConfigureReviewerInput) => Promise<Task>;
   abandonPrUpdate: (task: string) => Promise<import("@agent-hub/shared").PrUpdate>;
   updatePr: (task: string) => Promise<import("@agent-hub/shared").PrUpdate>;
   openPr: (task: string) => Promise<{ number: number; url: string } | { status: "draft"; task: string; branch: string; title: string; draftId: string }>;
@@ -206,7 +208,7 @@ export class ToolServer {
         } catch (err) { return { content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }], isError: true }; }
       };
       const description = "Read-only, operator-defined probes of the repository's running service. For postgres, pass a single SELECT statement. Prefer these tools over asking the user to read logs or query the database.";
-      server.registerTool("list_diagnostics", { description: "List diagnostics. " + description, inputSchema: {}, annotations: { readOnlyHint: true } },
+      server.registerTool("list_diagnostics", { description: "List diagnostics and their evidence boundaries. An empty list means no probes are configured for this repository; it does not mean the service has no data. " + description, inputSchema: {}, annotations: { readOnlyHint: true } },
         () => call(() => grant.diagnostics!.list()));
       server.registerTool("run_diagnostic", { description: "Run a diagnostic by name. " + description,
         inputSchema: { name: z.string(), params: z.record(z.string(), z.string()).optional(), sql: z.string().optional() }, annotations: { readOnlyHint: true } },
@@ -380,6 +382,8 @@ export class ToolServer {
       server.registerTool("start_task", {
         description: "Start implement + review from an unstarted proposal in this plan. Ask the user after proposing; call only when their later reply clearly agrees. If they request changes, propose again.",
         inputSchema: { proposal: z.string().optional().describe("Proposal event id; omitted selects the latest unstarted proposal"),
+          agent: z.enum(["claude", "codex"]).optional(), model: z.string().max(200).optional(), effort: z.enum(EFFORT_LEVELS).optional(),
+          reviewer: z.enum(["claude", "codex"]).optional(), reviewerModel: z.string().max(200).optional(), reviewerEffort: z.enum(EFFORT_LEVELS).optional(),
           issue: z.number().int().positive().nullable().optional().describe("Omitted inherits the saved proposal, number selects another repository issue, null detaches only the worker"),
           issueCompletion: z.enum(["partial", "complete"]).optional().describe("Omitted inherits the proposal mode; a new issue defaults to partial (Refs)") },
       }, async ({ proposal, ...overrides }) => {
@@ -387,6 +391,21 @@ export class ToolServer {
           if (grant.ac.signal.aborted) throw new Error("This turn has ended");
           const result = await planning.startTask(proposal, overrides);
           return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        } catch (err) { return toolError(err); }
+      });
+      if (planning.workerRuntime) server.registerTool("worker_runtime", {
+        description: "Read available models, supported effort levels, subscription quota and current settings of this plan's own workers. Read before choosing dispatch overrides or configuring a reviewer.",
+        inputSchema: { task: z.string().optional() }, annotations: { readOnlyHint: true },
+      }, ({ task }) => documentResult(async () => JSON.stringify(await planning.workerRuntime!(task))));
+      if (planning.configureReviewer) server.registerTool("configure_reviewer", {
+        description: "Change the reviewer of an idle or quota-paused worker started by this plan. Requires a fresh user reply after its latest report/ask. Read worker_runtime first. A new isolated reviewer session retains all previous evidence. resume=true continues a pending review when its source and requirements still match; otherwise implementation runs again. Never changes global defaults or publishes work.",
+        inputSchema: { task: z.string().min(1), expectedSessionId: z.string().min(1), agent: z.enum(["claude", "codex"]),
+          model: z.string().max(200).optional(), effort: z.enum(EFFORT_LEVELS).optional(), reason: z.string().trim().min(1).max(1000), resume: z.boolean().optional() },
+      }, async ({ task, ...input }) => {
+        try {
+          if (grant.ac.signal.aborted) throw new Error("This turn has ended");
+          const result = await planning.configureReviewer!(task, input);
+          return { content: [{ type: "text", text: JSON.stringify({ task: result.id, status: result.status }) }] };
         } catch (err) { return toolError(err); }
       });
       server.registerTool("update_pr", {
