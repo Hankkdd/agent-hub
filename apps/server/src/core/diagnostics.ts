@@ -4,19 +4,23 @@ import path from "node:path";
 import { paramPattern } from "./diagnostic-settings";
 import { readRepoSettings } from "./repo-settings";
 import { redactSecrets } from "./redact";
+import { readDiscordMessage } from "./discord-evidence";
 
 export interface DiagnosticInput { name: string; params?: Record<string, string>; sql?: string }
-export interface DiagnosticResult { exitCode: number | null; timedOut: boolean; output: string }
+export interface DiagnosticResult { exitCode: number | null; timedOut: boolean; output: string; collectedAt: string; durationMs: number; truncated: boolean }
 
 /** The repository is bound by Hub, never supplied by an agent. Settings remain operator-owned and live. */
 export class Diagnostics {
-  constructor(private readonly dataDir: string, private readonly repository: string, private readonly taskId: string) {}
+  constructor(private readonly dataDir: string, private readonly repository: string, private readonly taskId: string,
+    private readonly options: { fetch?: typeof fetch } = {}) {}
 
   private settings() { return readRepoSettings(this.dataDir, this.repository)?.diagnostics ?? {}; }
 
   list() {
     return Object.entries(this.settings()).map(([name, d]) => ({ name, kind: d.kind ?? "command", description: d.description,
-      ...(d.kind !== "postgres" ? { params: Object.entries(d.params ?? {}).map(([name, p]) => ({ name, ...p })) } : {}) }));
+      ...(d.evidence ? { evidence: d.evidence } : {}), ...(d.limitations ? { limitations: d.limitations } : {}), ...(d.guidance ? { guidance: d.guidance } : {}),
+      ...(d.kind === "discord" ? { channels: d.channels, params: ["messageUrl", "channelId + messageId"] } :
+        d.kind !== "postgres" ? { params: Object.entries(d.params ?? {}).map(([name, p]) => ({ name, ...p })) } : {}) }));
   }
 
   async run(input: DiagnosticInput, signal: AbortSignal): Promise<DiagnosticResult> {
@@ -24,6 +28,10 @@ export class Diagnostics {
     const settings = this.settings();
     const d = Object.hasOwn(settings, input.name) ? settings[input.name] : undefined;
     if (!d) throw new Error(`Unknown diagnostic: ${input.name}`);
+    if (d.kind === "discord") {
+      if (input.sql !== undefined) throw new Error("sql is not allowed for Discord diagnostics");
+      return readDiscordMessage(this.dataDir, d, input.params ?? {}, signal, this.options.fetch);
+    }
     const timeout = (d.timeoutSeconds ?? 30) * 1000;
     let argv: string[];
     const params: Record<string, string> = Object.create(null);
@@ -68,7 +76,9 @@ export class Diagnostics {
         child.removeListener("close", finish);
         const output = redactSecrets(`stdout:\n${stdout}\nstderr:\n${stderr}`, token);
         const marker = "\n[truncated: diagnostic output exceeded 32,000 characters]";
-        resolve({ exitCode, timedOut, output: clipped || output.length > 32_000 ? output.slice(0, 32_000 - marker.length) + marker : output });
+        const truncated = clipped || output.length > 32_000;
+        resolve({ exitCode, timedOut, collectedAt: new Date().toISOString(), durationMs: Date.now() - started, truncated,
+          output: truncated ? output.slice(0, 32_000 - marker.length) + marker : output });
       };
       const kill = () => {
         if (settled || killing) return;

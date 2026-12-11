@@ -200,7 +200,7 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
 
 
   app.use("/api/*", async (c, next) => {
-    const gated = c.req.method === "POST" && (c.req.path === "/api/rooms" || /^\/api\/tasks(?:\/[^/]+\/(?:messages|room\/exchange|video-analysis|answer|recover|continue-now|stop-waiting|switch-agent|briefing|explanations|pr(?:\/draft)?))?$/.test(c.req.path));
+    const gated = c.req.method === "POST" && (c.req.path === "/api/rooms" || /^\/api\/tasks(?:\/[^/]+\/(?:messages|room\/exchange|video-analysis|answer|recover|continue-now|stop-waiting|switch-agent|reviewer|briefing|explanations|pr(?:\/draft)?))?$/.test(c.req.path));
     if (gated && deployer) {
       // Re-read the persisted request after a restart while the deploy unit may still be activating.
       if (await deployer.refreshDeploying()) throw new HubError(409, "Deploying; the Hub will restart shortly");
@@ -271,6 +271,10 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
   app.post("/api/tasks/:id/switch-agent", async (c) => {
     const input = await c.req.json().catch(() => null);
     return c.json(await hub.switchAgent(c.req.param("id"), input));
+  });
+  app.post("/api/tasks/:id/reviewer", async (c) => {
+    const input = await c.req.json().catch(() => null);
+    return c.json(await hub.configureReviewer(c.req.param("id"), input));
   });
 
   app.post("/api/tasks/:id/pin", async (c) => {

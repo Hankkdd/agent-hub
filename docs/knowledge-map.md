@@ -7,6 +7,10 @@ conflict and read the original sources rather than treating this map as the answ
 
 ## Instruction entrypoints and rule inventory
 
+Service debugging, evidence boundaries, Discord message probes and reviewer reconfiguration:
+[runbook](runbook/debugging.md), [diagnostics](../apps/server/src/core/diagnostics.ts),
+[Discord reads](../apps/server/src/core/discord-evidence.ts), [review workflow](../apps/server/src/core/workflows/review.ts).
+
 [AGENTS.md](../AGENTS.md) remains the root instruction entrypoint; [CLAUDE.md](../CLAUDE.md) imports it
 with `@AGENTS.md`. Following a link does not automatically load its contents as mandatory instructions.
 This inventory classifies existing sources; no rules have been moved here.
@@ -111,6 +115,7 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Dependencies:** API commands and SSE in [app.ts](../apps/server/src/app.ts) feed the
   [web client](../apps/web/src/lib/client.ts). Check event consumers and
   [workflow tests](../apps/server/test/workflows.test.ts) together with persistence changes.
+
 
 ## Video transcription and explicit analysis
 

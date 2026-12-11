@@ -47,6 +47,7 @@ describe("diagnostic settings", () => {
     ...["container", "user", "database"].map((key): [string, unknown, string] => ["bad postgres identifier", { db: { ...postgres, [key]: "bad/name" } }, "db"]),
     ["password", { db: { ...postgres, password: "forbidden" } }, "db"],
     ["kind", { probe: { ...command, kind: "other" } }, "probe"],
+    ["null kind", { probe: { ...command, kind: null } }, "probe"],
     ["description", { probe: { ...command, description: "two\nlines" } }, "probe"],
     ["argv type", { probe: { ...command, argv: "probe" } }, "probe"],
     ["relative executable", { probe: { ...command, argv: ["./probe"] } }, "probe"],

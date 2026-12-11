@@ -168,6 +168,25 @@ it("handoff responses cannot overwrite a newer active session; SSE and reconnect
 });
 
 describe("requirements comment commands and event races", () => {
+  it("reviewer command acknowledgments do not overwrite newer streamed settings", async () => {
+    const { client } = await import("./client");
+    await vi.waitFor(() => expect(client.listTasks()).toHaveLength(1));
+    let respond!: (value: Task) => void;
+    const pending = new Promise<Task>(resolve => { respond = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options?: { body?: string }) => {
+      if (url.endsWith("/reviewer")) {
+        expect(JSON.parse(options!.body!)).toMatchObject({ expectedSessionId: "old-reviewer", agent: "codex", resume: true });
+        return { ok: true, status: 200, json: () => pending };
+      }
+      return { ok: true, status: 200, json: async () => list };
+    }));
+    const changing = client.configureReviewer(task.id, { expectedSessionId: "old-reviewer", agent: "codex", reason: "Quota", resume: true });
+    const newest = { ...task, options: { ...task.options, activeReviewerSessionId: "newest-reviewer" } };
+    source.send({ type: "task", task: newest });
+    respond({ ...task, options: { activeReviewerSessionId: "intermediate-reviewer" } });
+    await changing;
+    expect(client.listTasks()[0]?.options.activeReviewerSessionId).toBe("newest-reviewer");
+  });
   const draft = { id: "draft-event", taskId: task.id, sessionId: null, seq: 2, createdAt: "", type: "issue_comment_draft" as const,
     draftId: "draft", revision: 1, proposalId: "proposal", sourceIdentity: "source", sourceReference: "plan/proposal", repo: "example/project",
     issue: { number: 7, title: "Issue", url: "https://github.com/example/project/issues/7" }, operationId: "operation", content: "Public summary", body: "Public summary + protected footer", bodyIdentity: "body" };

@@ -41,7 +41,8 @@ it.each(["timeout", "abort"])("resolves once and destroys pipes after the %s bac
   await vi.advanceTimersByTimeAsync(1999);
   expect(resolved).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(await pending).toEqual({ exitCode: null, timedOut: mode === "timeout", output: "stdout:\ncollected output\nstderr:\ncollected error" });
+  expect(await pending).toEqual({ exitCode: null, timedOut: mode === "timeout", output: "stdout:\ncollected output\nstderr:\ncollected error",
+    collectedAt: expect.any(String), durationMs: mode === "timeout" ? 3000 : 2000, truncated: false });
   expect(child.stdout.destroyed).toBe(true); expect(child.stderr.destroyed).toBe(true);
   expect(removeListener).toHaveBeenCalledWith("abort", expect.any(Function));
   expect(child.listenerCount("close")).toBe(0);

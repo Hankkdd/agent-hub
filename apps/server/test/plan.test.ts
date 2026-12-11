@@ -281,7 +281,7 @@ describe("plan workflow", () => {
     const hub = makeHub();
     const task = await hub.createTask(plan());
     await hub.settled(task.id);
-    expect(issue.mock.calls[0]![5]).toEqual({ e3Download: false, devices: true });
+    expect(issue.mock.calls[0]![5]).toMatchObject({ e3Download: false, devices: true, diagnostics: expect.any(Object) });
   });
 
   it.each([
@@ -418,7 +418,7 @@ describe("plan workflow", () => {
       await vi.waitFor(() => expect(agent.runs.at(-1)?.mcp).toBeDefined());
       const client = await connect(agent.runs.at(-1)!.mcp!);
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
-      expect(names).toEqual(workflow === "plan" ? ["abandon_pr_update", "ask", "list_findings", "list_hosts", "list_issues", "list_project_docs", "message_task", "open_pr", "propose_task", "read_issue", "read_project_doc", "read_task_log", "read_task_test_output", "record_finding", "search_project_docs", "search_task_log", "start_task", "update_pr"] : workflow === "chat" ? ["copy_file", "list_hosts", "ssh_exec"] : ["copy_file", "list_findings", "list_hosts", "record_finding", "ssh_exec"]);
+      expect(names).toEqual((workflow === "plan" ? ["abandon_pr_update", "ask", "configure_reviewer", "worker_runtime", "list_findings", "list_hosts", "list_issues", "list_project_docs", "message_task", "open_pr", "propose_task", "read_issue", "read_project_doc", "read_task_log", "read_task_test_output", "record_finding", "search_project_docs", "search_task_log", "start_task", "update_pr"] : workflow === "chat" ? ["copy_file", "list_hosts", "ssh_exec"] : ["copy_file", "list_findings", "list_hosts", "record_finding", "ssh_exec"]).concat(["list_diagnostics", "run_diagnostic"]).sort());
       if (workflow !== "plan") {
         for (const name of ["host_status", "read_service_log", "read_task_log", "read_task_test_output", "search_task_log", "list_project_docs", "search_project_docs", "read_project_doc"]) expect((await client.callTool({ name, arguments: {} })).isError).toBe(true);
         expect((await client.callTool({ name: "ask", arguments: { question: "Start?" } })).isError).toBe(true);
@@ -675,6 +675,27 @@ async function dispatch(flow: ReturnType<typeof flowHub>, arguments_: Record<str
 }
 
 describe("planning dispatch and reports", () => {
+  it("exposes runtime choices, applies dispatch overrides and restricts reviewer changes to owned workers after user agreement", async () => {
+    const flow = flowHub();
+    const { task, client, started } = await dispatch(flow, { reviewer: "codex", reviewerModel: "" });
+    await flow.hub.settled(started.taskId);
+    const worker = flow.hub.getTask(started.taskId);
+    const reviewer = worker.sessions.find(s => s.role === "reviewer")!;
+    expect(reviewer).toMatchObject({ agent: "codex", model: null, effort: "medium" });
+    const runtime = JSON.parse(toolText(await client.callTool({ name: "worker_runtime", arguments: { task: worker.id } })));
+    expect(runtime).toHaveProperty("models"); expect(runtime).toHaveProperty("quota");
+    expect(runtime.workers[0]).toMatchObject({ task: worker.id, reviewer: { id: reviewer.id } });
+    const input = { task: worker.id, expectedSessionId: reviewer.id, agent: "claude", reason: "Use a different reviewer" };
+    expect((await client.callTool({ name: "configure_reviewer", arguments: input })).isError).toBe(true);
+    expect((await client.callTool({ name: "worker_runtime", arguments: { task: task.id } })).isError).toBe(true);
+    flow.hub.sendMessage(task.id, "Change the reviewer as proposed");
+    const changed = await client.callTool({ name: "configure_reviewer", arguments: input });
+    expect(changed.isError, toolText(changed)).not.toBe(true);
+    expect(flow.hub.getTask(worker.id).sessions.filter(s => s.role === "reviewer")).toHaveLength(2);
+    expect((await client.callTool({ name: "configure_reviewer", arguments: input })).isError).toBe(true);
+    flow.planner.release(); await flow.hub.settled(task.id);
+  });
+
   it.each(["codex", "claude"] as const)("guards dispatch after proposal for %s, selects unstarted proposals and uses repository defaults", async (agent) => {
     const flow = flowHub();
     fs.mkdirSync(path.join(root, "data"), { recursive: true });

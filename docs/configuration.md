@@ -201,6 +201,9 @@ the host.
 
 ### Diagnostics
 
+See [Debugging with service evidence](runbook/debugging.md) for the investigation procedure,
+optional probe evidence/guidance fields, read-only Discord message probes and reviewer changes.
+
 Operators can declare read-only probes of each repository's running service in
 `<dataDir>/repos.json`. Hub runs them on the host as its operator account; agents select a
 name and supply validated values, never a command line. No Docker socket or host networking
@@ -240,6 +243,7 @@ For a Docker Compose application, add both log and database probes to its reposi
 `diagnostics` is optional, with at most 20 entries. Names match
 `^[a-z][a-z0-9-]{0,39}$`. Every diagnostic requires a single-line `description` of
 1-300 characters and accepts an optional integer `timeoutSeconds` of 1-120 (default 30).
+Optional `evidence`, `limitations` and `guidance` are single-line strings of 1-2000 characters.
 Unknown keys, incorrect types and invalid values invalidate `repos.json`; the error names
 the repository and diagnostic.
 
@@ -247,6 +251,7 @@ the repository and diagnostic.
 | --- | --- |
 | `command` (default if `kind` is omitted) | Required `argv`: 1-64 strings, starting with an executable name or absolute path. Optional `params` maps parameter names to a required `description`, required regex string `pattern`, and optional string `default`. |
 | `postgres` | Required `container`, `database` and `user`, each matching `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`. There is no password field, `argv` or `params`. |
+| `discord` | Required `credential` profile name matching `^[a-z][a-z0-9-]{0,59}$` and `channels` containing 1-20 allowed numeric channel IDs. The profile is `<dataDir>/discord/<credential>.json`; message reads use a fixed API origin and never write. |
 
 Command arguments can contain `{name}` placeholders anywhere; each placeholder must name a
 declared parameter and every declared parameter must be used. Literal braces outside

@@ -76,6 +76,14 @@ is the latest unstarted proposal; an explicit proposal event id selects another.
 the repository requires it; the Hub validates the configured pattern and refuses dispatch without it.
 The **Start implementing** card and editable dialog remain available.
 
+Use `worker_runtime` to inspect live model/effort choices and the current settings and quota of your
+own workers. `start_task` accepts author `agent`, `model`, `effort` and `reviewer`, `reviewerModel`,
+`reviewerEffort` overrides. Omitted fields inherit defaults; changing provider clears its inherited
+model. An explicit effort requires a selected model so its supported levels can be verified. For an idle or quota-paused worker, `configure_reviewer` takes `task`, `expectedSessionId`,
+`agent`, optional `model`/`effort`, `reason` and optional `resume`. It requires a fresh user reply after
+the latest report/ask and cannot act on another planner's workers. Review checkpoints and old reviewer
+sessions persist; see [debugging and reviewer changes](../runbook/debugging.md).
+
 The Hub creates an implement + review task using the repository's agents, models and efforts (or the
 shared defaults), records its durable `reportsTo` link to this plan, and shows a task link here. Work
 ending in approval and passing tests, exhausted review rounds, failure, interruption or a permission

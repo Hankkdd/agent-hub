@@ -1,4 +1,5 @@
-import type { AgentKind } from "@agent-hub/shared";
+import { activeReviewerSession, type AgentKind } from "@agent-hub/shared";
+import { createHash } from "node:crypto";
 import { completeUpdateMerge, git, diffFiles, resetWorktree, runCommand, unifiedDiff } from "../../workspace/git";
 import { rulesPrompt, SYSTEM_APPEND, REVIEWER_SYSTEM, worktreeNote, reviewPrompt, parseReview,
   testsFailedPrompt, findingsPrompt } from "../prompts";
@@ -8,6 +9,7 @@ import type { Outcome, TurnImages, WorkflowDeps } from "./types";
 import { reviewInputDiagnostics, type ReviewInputBasis } from "../invocations";
 
 const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+export const reviewRequestsHash = (requests: string[]) => createHash("sha256").update(JSON.stringify(requests)).digest("hex");
 export const DEFAULT_MAX_ROUNDS = 3;
 
 /**
@@ -23,26 +25,42 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
   const maxRounds = task.options.maxRounds ?? DEFAULT_MAX_ROUNDS;
   let authorPrompt = prompt;
   let previousReviewInput: ReviewInputBasis | undefined;
+  const history = deps.events(task.id);
+  const checkpoint = history.filter(e => e.type === "review_checkpoint").at(-1);
+  const configuredAt = history.filter(e => e.type === "reviewer_configured").at(-1)?.seq ?? 0;
+  const pending = checkpoint?.type === "review_checkpoint" &&
+    !history.some(e => e.seq > checkpoint.seq && ((e.type === "review_result" && e.seq > configuredAt) || e.type === "diff_snapshot")) &&
+    checkpoint.requestsHash === reviewRequestsHash(deps.requests(task.id)) &&
+    checkpoint.sha === (await git(ws.worktreePath, ["rev-parse", "HEAD"])).stdout.trim() &&
+    !(await git(ws.worktreePath, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()
+    ? checkpoint : undefined;
 
-  for (let round = 1; round <= maxRounds; round++) {
+  for (let round = pending?.round ?? 1; round <= maxRounds; round++) {
     const roundLabel = `round ${round}/${maxRounds}`;
+    const resumedReview = pending && round === pending.round;
     // The user's pictures go with their request (round 1); later rounds are the reviewer's findings.
-    const a = await deps.streamAgent(task, author, authorPrompt, ac, { round, systemPrompt: SYSTEM_APPEND + worktreeNote(ws) + rulesPrompt(task.options.appliedRules, "author"), activity: `${A} implementing (${roundLabel})`, images: round === 1 ? images : undefined });
-    if (ac.signal.aborted || !a.ok) return a;
-    await snapshot(deps, task, round);
+    if (!resumedReview) {
+      const a = await deps.streamAgent(task, author, authorPrompt, ac, { round, systemPrompt: SYSTEM_APPEND + worktreeNote(ws) + rulesPrompt(task.options.appliedRules, "author"), activity: `${A} implementing (${roundLabel})`, images: round === 1 ? images : undefined });
+      if (ac.signal.aborted || !a.ok) return a;
+      await snapshot(deps, task, round);
+    }
     if ((await diffFiles(ws)).length === 0) return { ok: true, activity: `${A} made no changes, so there is nothing to review` };
 
     const requests = deps.requests(task.id), diff = await unifiedDiff(ws);
+    const sha = (await git(ws.worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+    deps.append(task.id, reviewer.id, { type: "review_checkpoint", sha, requestsHash: reviewRequestsHash(requests), round });
     const observed = reviewInputDiagnostics(reviewer.id, requests, diff, previousReviewInput);
     previousReviewInput = observed.basis;
-    const reviewPromptText = reviewPrompt(requests, diff, round);
+    const previous = history.filter(e => e.type === "review_result");
+    const reviewPromptText = reviewPrompt(requests, diff, round) + (configuredAt && previous.length
+      ? `\nPrevious findings (verify against the current source):\n${JSON.stringify(previous.map(e => ({ round: e.round, findings: e.findings })))}` : "");
     const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: REVIEWER_SYSTEM + rulesPrompt(task.options.appliedRules, "reviewer"), readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
     await resetWorktree(ws.worktreePath); // a reviewer may not leave changes behind, whatever it did
     if (ac.signal.aborted || !r.ok) return r;
 
     const parsed = parseReview(r.text);
     if (!parsed) return { ok: true, activity: `Could not read ${R}'s verdict; see its reply` };
-    deps.append(task.id, reviewer.id, { type: "review_result", round, verdict: parsed.verdict, findings: parsed.findings });
+    deps.append(task.id, reviewer.id, { type: "review_result", sha, round, verdict: parsed.verdict, findings: parsed.findings });
 
     if (parsed.verdict === "approve") {
       const testCommand = task.options.testCommand;
@@ -67,7 +85,7 @@ export async function reviewPrUpdate(deps: WorkflowDeps, task: Task, baseline: W
   initialPrompt: string, scope: string, ac: AbortController, recordCommit: (sha: string) => void): Promise<string> {
   const cwd = baseline.worktreePath;
   const author = task.sessions.find(s => s.role === "author" || s.role === "main")!;
-  const reviewer = task.sessions.find(s => s.role === "reviewer");
+  const reviewer = activeReviewerSession(task);
   if (!reviewer) throw new Error("A configured reviewer is required to resolve conflicts");
   const checkStop = () => { if (ac.signal.aborted) throw new Error("PR integration interrupted; local progress retained"); };
   const read = async (args: string[]) => (await git(cwd, args, { signal: ac.signal })).stdout.trim();

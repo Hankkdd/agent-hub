@@ -1,7 +1,7 @@
 import { issueRelationship, managedIssueBlock, updateManagedIssue, validateIssueSelection, type IssueLink } from "@agent-hub/shared";
 import { withAgentFallback, configuredAgents, AuxiliaryUsageLimit, otherAgent, type FallbackDeps } from "./agent-fallback";
 import type { AgentAdapter } from "../agents/types";
-import { PR_NOTE_ZH_TW } from "@agent-hub/shared";
+import { PR_NOTE_ZH_TW, activeReviewerSession } from "@agent-hub/shared";
 import type {
   AgentKind,
   ChangeBriefing,
@@ -464,7 +464,7 @@ export class PullRequests {
     const reviews = this.deps.events(task.id).filter((event) => event.type === "review_result");
     const test = this.deps.events(task.id).filter((event) => event.type === "test_result").at(-1);
     const author = task.sessions.find((session) => session.role === "author" || session.role === "main")!;
-    const reviewer = task.sessions.find((session) => session.role === "reviewer");
+    const reviewer = activeReviewerSession(task);
     const en = settings.prLanguage !== "zh-TW";
     const zh = PR_NOTE_ZH_TW;
     const agents = en
