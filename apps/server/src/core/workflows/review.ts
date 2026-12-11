@@ -1,13 +1,17 @@
 import type { AgentKind } from "@agent-hub/shared";
+import { createHash } from "node:crypto";
 import { completeUpdateMerge, git, diffFiles, resetWorktree, runCommand, unifiedDiff } from "../../workspace/git";
 import { rulesPrompt, SYSTEM_APPEND, REVIEWER_SYSTEM, worktreeNote, reviewPrompt, parseReview,
   testsFailedPrompt, findingsPrompt } from "../prompts";
 import { nextStep, snapshot } from "./snapshot";
-import type { Task, Workspace } from "@agent-hub/shared";
+import type { Task, Workspace, ReviewProgressBasis } from "@agent-hub/shared";
 import type { Outcome, TurnImages, WorkflowDeps } from "./types";
 import { reviewInputDiagnostics, type ReviewInputBasis } from "../invocations";
+import { reviewSourceTree } from "../../workspace/review-source";
+import { reviewContextHash, reviewMadeNoProgress } from "../review-progress";
 
 const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+export const reviewRequestsHash = (requests: string[]) => createHash("sha256").update(JSON.stringify(requests)).digest("hex");
 export const DEFAULT_MAX_ROUNDS = 3;
 
 /**
@@ -26,6 +30,7 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
 
   for (let round = 1; round <= maxRounds; round++) {
     const roundLabel = `round ${round}/${maxRounds}`;
+    const authorStartSeq = deps.events(task.id).at(-1)?.seq ?? 0;
     // The user's pictures go with their request (round 1); later rounds are the reviewer's findings.
     const a = await deps.streamAgent(task, author, authorPrompt, ac, { round, systemPrompt: SYSTEM_APPEND + worktreeNote(ws) + rulesPrompt(task.options.appliedRules, "author"), activity: `${A} implementing (${roundLabel})`, images: round === 1 ? images : undefined });
     if (ac.signal.aborted || !a.ok) return a;
@@ -33,16 +38,44 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
     if ((await diffFiles(ws)).length === 0) return { ok: true, activity: `${A} made no changes, so there is nothing to review` };
 
     const requests = deps.requests(task.id), diff = await unifiedDiff(ws);
+    const sha = (await git(ws.worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+    const currentTask = deps.getTask(task.id);
+    const reviewSystem = REVIEWER_SYSTEM + rulesPrompt(currentTask.options.appliedRules, "reviewer");
+    const currentHistory = deps.events(task.id);
+    const progress: ReviewProgressBasis = {
+      version: 1, sourceTree: await reviewSourceTree(ws.worktreePath, ac.signal),
+      contextHash: reviewContextHash({ requests, systemPrompt: reviewSystem, baseSha: ws.baseSha,
+        reviewer: { id: reviewer.id, agent: reviewer.agent, model: reviewer.model, effort: reviewer.effort },
+        testCommand: currentTask.options.testCommand ?? null }),
+      authorStartSeq, evidenceThroughSeq: currentHistory.at(-1)?.seq ?? 0,
+    };
+    if (ac.signal.aborted) return { ok: true };
+    const priorReview = currentHistory.filter(e => e.type === "review_result").filter(e => !e.operationId).at(-1);
+    const priorCheckpoint = priorReview && currentHistory.filter(e => e.type === "review_checkpoint").filter(e => e.seq < priorReview.seq).at(-1);
+    const priorTest = priorReview && currentHistory.filter(e => e.type === "test_result").filter(e => !e.operationId && e.seq > priorReview.seq && e.seq <= authorStartSeq).at(-1);
+    const reason = priorReview?.verdict === "changes" ? "review_changes" : priorTest && priorTest.exitCode !== 0 ? "tests_failed" : null;
+    if (reason && priorReview && priorCheckpoint &&
+      priorReview.sessionId === reviewer.id && priorCheckpoint.sessionId === reviewer.id && priorReview.sha === priorCheckpoint.sha &&
+      reviewMadeNoProgress(priorCheckpoint.progress, progress, currentHistory, author.id)) {
+      deps.append(task.id, author.id, { type: "review_no_progress", reason, round, checkpointId: priorCheckpoint.id,
+        reviewEventId: priorReview.id, testEventId: reason === "tests_failed" ? priorTest!.id : null,
+        sourceTree: progress.sourceTree!, authorStartSeq, authorEndSeq: progress.evidenceThroughSeq });
+      return { ok: true, activity: reason === "tests_failed"
+        ? "Review stopped: tests remain failed with no source changes or new evidence. Reply to continue."
+        : "Review stopped: no source changes or new evidence after requested changes. Reply to continue." };
+    }
+    deps.append(task.id, reviewer.id, { type: "review_checkpoint", sha, requestsHash: reviewRequestsHash(requests), round,
+      progress });
     const observed = reviewInputDiagnostics(reviewer.id, requests, diff, previousReviewInput);
     previousReviewInput = observed.basis;
     const reviewPromptText = reviewPrompt(requests, diff, round);
-    const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: REVIEWER_SYSTEM + rulesPrompt(task.options.appliedRules, "reviewer"), readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
+    const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: reviewSystem, readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
     await resetWorktree(ws.worktreePath); // a reviewer may not leave changes behind, whatever it did
     if (ac.signal.aborted || !r.ok) return r;
 
     const parsed = parseReview(r.text);
     if (!parsed) return { ok: true, activity: `Could not read ${R}'s verdict; see its reply` };
-    deps.append(task.id, reviewer.id, { type: "review_result", round, verdict: parsed.verdict, findings: parsed.findings });
+    deps.append(task.id, reviewer.id, { type: "review_result", sha, round, verdict: parsed.verdict, findings: parsed.findings });
 
     if (parsed.verdict === "approve") {
       const testCommand = task.options.testCommand;
