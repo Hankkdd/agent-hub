@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { FindingCard } from "./finding-card";
 import { ScopeEstimate } from "./scope-estimate";
 import { AskCard } from "@/components/ask-card";
+import { ReviewProgressStop } from "./review-progress-stop";
 
 export interface RoomTranscriptActions {
   onReply?: (event: Extract<TaskEvent, { type: "user_message" | "agent_text" }>, part?: string) => void;
@@ -128,6 +129,7 @@ function EventRow({ event: e, task, ...actions }: { event: TaskEvent; task: Task
         <div className="mb-1 font-semibold">{e.type === "task_started" ? t("report.started") : t(`report.${e.report.outcome}`)}</div>
         <a href={`?task=${encodeURIComponent(id)}`} className="text-primary underline" onClick={(event) => { event.preventDefault(); actions.onSelectTask(id); }}>{title}</a>
         {e.type === "task_report" && <>
+          {e.report.reviewStop && <div className="mt-1 text-xs">{t("review.noProgressTitle", { round: e.report.reviewStop.round })} · {t(e.report.reviewStop.reason === "tests_failed" ? "review.noProgressTests" : "review.noProgressChanges")}</div>}
           {e.report.conflict && <div className="mt-1 break-words text-xs">{t("diff.updateTarget", { target: e.report.conflict.target })} · {e.report.conflict.targetSha.slice(0, 8)}</div>}
           {e.report.prUpdate && <div className="mt-1 break-words text-xs">{t(`prUpdate.${e.report.prUpdate.stage}`)}{e.report.prUpdate.stoppedAt && ` · ${t(`prUpdate.${e.report.prUpdate.stoppedAt}`)}`} · {e.report.prUpdate.revision.target}
             {e.report.prUpdate.tests && ` · ${t(`prUpdate.tests.${e.report.prUpdate.tests}`)}`}
@@ -211,6 +213,8 @@ function EventRow({ event: e, task, ...actions }: { event: TaskEvent; task: Task
           <ScopeEstimate estimate={task.options.scopeEstimate} {...e} />
         </div>
       );
+    case "review_no_progress":
+      return <ReviewProgressStop event={e} />;
     case "review_result": {
       const a = agentOf(task, e.sessionId);
       return (

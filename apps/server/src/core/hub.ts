@@ -711,7 +711,7 @@ export class Hub {
     const history = this.events(task.id);
     const end = history.filter((e) => e.type === "task_end").at(-1);
     if (checkEnd && end?.type === "task_end" && end.outcome !== "ready") return false;
-    const request = history.filter((e) => e.type === "user_message").at(-1)?.seq ?? 0;
+    const request = history.filter((e) => e.type === "user_message" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
     const review = history.filter((e) => e.type === "review_result" && e.seq > request).at(-1);
     const test = history.filter((e) => e.type === "test_result" && e.seq > request).at(-1);
     const committed = history.filter((e) => e.type === "diff_snapshot" && e.seq > request).at(-1);
@@ -1828,7 +1828,7 @@ export class Hub {
             break;
           case "tool_end": {
             const id = toolEvents.get(ev.callId);
-            if (id) this.patch(id, { output: ev.output, pending: undefined });
+            if (id) this.patch(id, { output: ev.output, isError: ev.isError, pending: undefined });
             break;
           }
           case "done":

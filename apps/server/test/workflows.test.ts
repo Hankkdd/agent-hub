@@ -103,10 +103,16 @@ describe("deleting a worktree task", () => {
 });
 
 describe("review workflow", () => {
-  it("observes requests/diff repetition within one loop without altering review inputs, rounds or continuation", async () => {
+  it("observes requests/diff repetition when author rounds provide new evidence or changes", async () => {
     const baseSha = sh(repo, "rev-parse", "HEAD");
     const message = "Keep the greeting clear 規劃😀";
-    const author = new FakeAdapter((input, n) => turn(input, n, "Implemented", n === 1 ? { "greet.txt": "first\n" } : n === 3 ? { "greet.txt": "changed\n" } : {}));
+    const author = new FakeAdapter((input, n): FakeStep[] => [
+      ...(n === 2 ? [
+        { type: "tool_start" as const, callId: "probe", name: "shell", input: "check-behavior", sideEffect: "shell" as const },
+        { type: "tool_end" as const, callId: "probe", output: "New evidence for the reviewer", isError: false },
+      ] : []),
+      ...turn(input, n, "Implemented", n === 1 ? { "greet.txt": "first\n" } : n === 3 ? { "greet.txt": "changed\n" } : {}),
+    ]);
     let reviewCount = 0;
     const reviewer = new FakeAdapter((input, n) => {
       if (input.toolsDisabled) return turn(input, n, '{"items":[]}');
