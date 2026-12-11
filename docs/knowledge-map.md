@@ -115,6 +115,11 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Dependencies:** API commands and SSE in [app.ts](../apps/server/src/app.ts) feed the
   [web client](../apps/web/src/lib/client.ts). Check event consumers and
   [workflow tests](../apps/server/test/workflows.test.ts) together with persistence changes.
+- **Review progress:** [stop behavior and limits](review-progress.md),
+  [evidence comparison](../apps/server/src/core/review-progress.ts),
+  [source identity](../apps/server/src/workspace/review-source.ts) and
+  [workflow regressions](../apps/server/test/review-no-progress.test.ts). Progress extends the existing
+  reviewer checkpoint; stopping never grants approval or replays work after restart.
 
 
 ## Video transcription and explicit analysis

@@ -5,6 +5,8 @@ export type * from "./documents";
 export * from "./issue-link";
 export * from "./usage";
 export * from "./room";
+export type * from "./review-progress";
+import type { ReviewProgressBasis, ReviewNoProgress, ReviewStopSummary } from "./review-progress";
 import type { RoomOptions, RoomQuote, RoomSelection, RoomSuggestionEvent } from "./room";
 import type { InvocationStart, InvocationFinal } from "./usage";
 import type { TaskListSummary } from "./task-list";
@@ -452,6 +454,7 @@ export interface ChangeBriefingResponse {
 }
 
 export interface TaskReport {
+  reviewStop?: ReviewStopSummary;
   scopeEstimate?: ScopeEstimate;
   scopeOverrun?: boolean;
   binaryFiles?: number;
@@ -559,13 +562,16 @@ export type TaskEventPayload =
       name: string;
       input: string;
       output?: string;
+      /** Provider completion status; legacy observations without it cannot prove equal outcomes. */
+      isError?: boolean;
       sideEffect: SideEffect;
       /** Still running when the event was recorded. */
       pending?: boolean;
     }
   | { type: "status_change"; from: TaskStatus; to: TaskStatus; reason?: string }
   | { type: "review_result"; operationId?: string; sha?: string; round: number; verdict: "approve" | "changes"; findings: ReviewFinding[] }
-  | { type: "review_checkpoint"; sha: string; requestsHash: string; round: number }
+  | { type: "review_checkpoint"; sha: string; requestsHash: string; round: number; progress?: ReviewProgressBasis }
+  | ({ type: "review_no_progress" } & ReviewNoProgress)
   | { type: "review_resume" }
   | { type: "reviewer_configured"; previousSessionId: string; agent: "claude" | "codex"; model: string | null; effort: EffortLevel | null; reason: string }
   | { type: "pr_conflict"; revision: PrRevision; state: "conflicting" | "resolved" | "changed" }

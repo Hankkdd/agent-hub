@@ -19,6 +19,8 @@ export function StatusDot({ status, className }: { status: TaskStatus; className
 }
 
 export function activityLabel(activity: string | null): string | null {
+  if (activity === "Review stopped: tests remain failed with no source changes or new evidence. Reply to continue.") return t("review.noProgressTestsActivity");
+  if (activity === "Review stopped: no source changes or new evidence after requested changes. Reply to continue.") return t("review.noProgressChangesActivity");
   return activity === "Building the toolchain image (first time only)…" ? t("activity.buildingToolchain") : activity;
 }
 

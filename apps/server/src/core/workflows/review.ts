@@ -4,9 +4,11 @@ import { completeUpdateMerge, git, diffFiles, resetWorktree, runCommand, unified
 import { rulesPrompt, SYSTEM_APPEND, REVIEWER_SYSTEM, worktreeNote, reviewPrompt, parseReview,
   testsFailedPrompt, findingsPrompt } from "../prompts";
 import { nextStep, snapshot } from "./snapshot";
-import type { Task, Workspace } from "@agent-hub/shared";
+import type { Task, Workspace, ReviewProgressBasis } from "@agent-hub/shared";
 import type { Outcome, TurnImages, WorkflowDeps } from "./types";
 import { reviewInputDiagnostics, type ReviewInputBasis } from "../invocations";
+import { reviewSourceTree } from "../../workspace/review-source";
+import { reviewContextHash, reviewMadeNoProgress } from "../review-progress";
 
 const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
 export const reviewRequestsHash = (requests: string[]) => createHash("sha256").update(JSON.stringify(requests)).digest("hex");
@@ -29,7 +31,7 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
   const checkpoint = history.filter(e => e.type === "review_checkpoint").at(-1);
   const configuredAt = history.filter(e => e.type === "reviewer_configured").at(-1)?.seq ?? 0;
   const pending = checkpoint?.type === "review_checkpoint" &&
-    !history.some(e => e.seq > checkpoint.seq && ((e.type === "review_result" && e.seq > configuredAt) || e.type === "diff_snapshot")) &&
+    !history.some(e => e.seq > checkpoint.seq && ((e.type === "review_result" && e.seq > configuredAt) || e.type === "diff_snapshot" || e.type === "review_no_progress")) &&
     checkpoint.requestsHash === reviewRequestsHash(deps.requests(task.id)) &&
     checkpoint.sha === (await git(ws.worktreePath, ["rev-parse", "HEAD"])).stdout.trim() &&
     !(await git(ws.worktreePath, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()
@@ -37,6 +39,7 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
 
   for (let round = pending?.round ?? 1; round <= maxRounds; round++) {
     const roundLabel = `round ${round}/${maxRounds}`;
+    const authorStartSeq = deps.events(task.id).at(-1)?.seq ?? 0;
     const resumedReview = pending && round === pending.round;
     // The user's pictures go with their request (round 1); later rounds are the reviewer's findings.
     if (!resumedReview) {
@@ -48,13 +51,39 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
 
     const requests = deps.requests(task.id), diff = await unifiedDiff(ws);
     const sha = (await git(ws.worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
-    deps.append(task.id, reviewer.id, { type: "review_checkpoint", sha, requestsHash: reviewRequestsHash(requests), round });
+    const currentTask = deps.getTask(task.id);
+    const reviewSystem = REVIEWER_SYSTEM + rulesPrompt(currentTask.options.appliedRules, "reviewer");
+    const currentHistory = deps.events(task.id);
+    const progress: ReviewProgressBasis = {
+      version: 1, sourceTree: await reviewSourceTree(ws.worktreePath, ac.signal),
+      contextHash: reviewContextHash({ requests, systemPrompt: reviewSystem, baseSha: ws.baseSha,
+        reviewer: { id: reviewer.id, agent: reviewer.agent, model: reviewer.model, effort: reviewer.effort },
+        testCommand: currentTask.options.testCommand ?? null }),
+      authorStartSeq, evidenceThroughSeq: currentHistory.at(-1)?.seq ?? 0,
+    };
+    if (ac.signal.aborted) return { ok: true };
+    const priorReview = currentHistory.filter(e => e.type === "review_result").filter(e => !e.operationId).at(-1);
+    const priorCheckpoint = priorReview && currentHistory.filter(e => e.type === "review_checkpoint").filter(e => e.seq < priorReview.seq).at(-1);
+    const priorTest = priorReview && currentHistory.filter(e => e.type === "test_result").filter(e => !e.operationId && e.seq > priorReview.seq && e.seq <= authorStartSeq).at(-1);
+    const reason = priorReview?.verdict === "changes" ? "review_changes" : priorTest && priorTest.exitCode !== 0 ? "tests_failed" : null;
+    if (!resumedReview && reason && priorReview && priorCheckpoint &&
+      priorReview.sessionId === reviewer.id && priorCheckpoint.sessionId === reviewer.id && priorReview.sha === priorCheckpoint.sha &&
+      reviewMadeNoProgress(priorCheckpoint.progress, progress, currentHistory, author.id)) {
+      deps.append(task.id, author.id, { type: "review_no_progress", reason, round, checkpointId: priorCheckpoint.id,
+        reviewEventId: priorReview.id, testEventId: reason === "tests_failed" ? priorTest!.id : null,
+        sourceTree: progress.sourceTree!, authorStartSeq, authorEndSeq: progress.evidenceThroughSeq });
+      return { ok: true, activity: reason === "tests_failed"
+        ? "Review stopped: tests remain failed with no source changes or new evidence. Reply to continue."
+        : "Review stopped: no source changes or new evidence after requested changes. Reply to continue." };
+    }
+    deps.append(task.id, reviewer.id, { type: "review_checkpoint", sha, requestsHash: reviewRequestsHash(requests), round,
+      progress: resumedReview ? { ...progress, authorStartSeq: pending.progress?.authorStartSeq ?? authorStartSeq } : progress });
     const observed = reviewInputDiagnostics(reviewer.id, requests, diff, previousReviewInput);
     previousReviewInput = observed.basis;
     const previous = history.filter(e => e.type === "review_result");
     const reviewPromptText = reviewPrompt(requests, diff, round) + (configuredAt && previous.length
       ? `\nPrevious findings (verify against the current source):\n${JSON.stringify(previous.map(e => ({ round: e.round, findings: e.findings })))}` : "");
-    const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: REVIEWER_SYSTEM + rulesPrompt(task.options.appliedRules, "reviewer"), readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
+    const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: reviewSystem, readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
     await resetWorktree(ws.worktreePath); // a reviewer may not leave changes behind, whatever it did
     if (ac.signal.aborted || !r.ok) return r;
 

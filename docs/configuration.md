@@ -39,7 +39,10 @@ Tasks stream live, persist in SQLite and remain recoverable after a restart.
   the diff (Monaco, side by side) and merge or discard.
 - **review**: one agent implements, the other reviews (read-only), back and forth until approved or out
   of rounds; an optional test command runs after approval and a failure goes back to the author. Nothing
-  is merged without you.
+  is merged without you. If the author leaves the source and review context unchanged with no new
+  tool/test evidence, the automatic loop stops for your instructions. This is not approval or passing
+  validation. Reply to continue; the reason and source evidence remain in Events after restart.
+  See [review progress](review-progress.md) for comparison limits and checkpoint behavior.
 
 - **Devices** (sidebar): register machines once; every agent then has `list_hosts`, `ssh_exec` and
   `copy_file`, so it can run commands on them and move files between them (or to and from its own working

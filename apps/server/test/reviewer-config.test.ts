@@ -107,3 +107,27 @@ it("provides every prior review finding to a replacement reviewer", async () => 
   expect(prompt).toContain("Finding number 1");
   expect(prompt).toContain("Finding number 2");
 });
+
+it("retains no-progress stops after reviewer resume and does not reuse a stopped checkpoint", async () => {
+  const agents = adapters();
+  agents.codex = Object.assign(new FakeAdapter(input => input.readOnly
+    ? [{ type: "text_delta", text: "VERDICT: changes\nFINDINGS:\n- [low] Verify the unchanged implementation" }, { type: "done", ok: true }]
+    : [{ type: "write", path: "change.txt", content: "change\n" }, { type: "done", ok: true }]), {
+    listModels: async () => [{ id: "fixture-model", label: "Fixture", effortLevels: ["low" as const] }],
+  });
+  const { h, codex } = hub(agents);
+  const task = await paused(h);
+  const configure = () => h.configureReviewer(task.id, {
+    expectedSessionId: activeReviewerSession(h.getTask(task.id))!.id,
+    agent: "codex", model: "fixture-model", effort: "low", reason: "Continue the review", resume: true,
+  });
+  await configure(); await h.settled(task.id);
+  expect(codex.runs.filter(r => !r.readOnly)).toHaveLength(2);
+  expect(codex.runs.filter(r => r.readOnly)).toHaveLength(1);
+  const resumedCheckpoint = h.events(task.id).filter(e => e.type === "review_checkpoint").at(-1);
+  expect(resumedCheckpoint).toMatchObject({ progress: { version: 1, sourceTree: expect.any(String), contextHash: expect.any(String) } });
+  expect(h.events(task.id).filter(e => e.type === "review_no_progress")).toHaveLength(1);
+  await configure(); await h.settled(task.id);
+  expect(codex.runs.filter(r => !r.readOnly)).toHaveLength(4);
+  expect(h.events(task.id).filter(e => e.type === "review_no_progress")).toHaveLength(2);
+});

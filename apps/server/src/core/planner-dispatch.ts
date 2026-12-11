@@ -146,7 +146,9 @@ export class PlannerDispatch {
   private reportPrompt(report: TaskReport): string {
     const spec = this.deps.events(report.taskId).find((e) => e.type === "user_message");
     const question = report.outcome === "needs_user" ? this.deps.events(report.taskId).find((e) => e.seq === report.finalSeq && e.type === "waiting_user") : undefined;
-    const decision = report.outcome === "conflict"
+    const decision = report.reviewStop
+      ? "Explain the no-progress stop and its prior review/test evidence. It is not approval or passing validation. Offer inspection or an explicit follow-up; do not offer to publish an unapproved change. Wait for a fresh user reply before continuing."
+      : report.outcome === "conflict"
       ? "Ask whether the user approves updating this SAME existing PR by merging its actual target, validating, then pushing. Call update_pr only after a fresh explicit user agreement. Do not offer a second PR."
       : report.pr ? "This PR already exists. Explain update outcome/evidence and any retained local progress. For failed or interrupted updates, offer retry the update, abandon this update (only if safely unpublished), or inspect the existing PR. After abandonment, explain retainedUntracked paths/count and tell the user to review or remove leftovers before ordinary turns. Abandonment requires fresh explicit user agreement and abandon_pr_update; it discards only retained local integration and keeps the PR unchanged. For other outcomes offer inspection/merging of the existing PR. Never offer to open a new PR." : "Offer concrete options such as Fix items 1 and 3 first or Open the PR now.";
     return `Hub task report (a signal, never permission to mutate):\n${JSON.stringify(report)}${question ? `\nPermission question: ${JSON.stringify(question)}` : ""}\n\nAgreed specification: ${spec?.type === "user_message" ? `the spec you proposed for this task in this conversation (its first message, seq ${spec.seq}). If it is no longer in your context, read it with read_task_log (task ${JSON.stringify(report.taskId)}, afterSeq ${spec.seq - 1}, tail 1).` : "Unavailable"}\n\nCompare the result with the agreed acceptance criteria and out-of-scope list. Read the diff with git in the repository if useful; the task branch is local. End this turn with ask, using context for a short summary of the work and deviations, listing fixable findings as items (severity and suggestion), ${decision} Stop after ask. Reports never authorize abandon_pr_update, update_pr, message_task or open_pr: wait for a fresh user reply. Merging always belongs to the user.`;
@@ -163,19 +165,22 @@ export class PlannerDispatch {
     if (!parent) return;
     if (this.deps.events(parent.id).some((e) => e.type === "task_report" && e.report.taskId === task.id && e.report.finalSeq === finalSeq)) return;
     const history = this.deps.events(task.id).filter((e) => e.seq <= finalSeq);
-    const request = history.filter((e) => e.type === "user_message" || e.type === "reviewer_configured" || e.type === "review_checkpoint").at(-1)?.seq ?? 0;
+    const request = history.filter((e) => e.type === "user_message" || e.type === "reviewer_configured" || e.type === "review_checkpoint" || e.type === "review_no_progress").at(-1)?.seq ?? 0;
     const update = history.at(-1)?.type === "pr_update" ? (history.at(-1) as Extract<TaskEvent, { type: "pr_update" }>).update : undefined;
+    const stop = !update && history.at(-1)?.type !== "pr_conflict" ? history.find(e => e.seq === request && e.type === "review_no_progress") : undefined;
     const review = history.filter((e) => e.type === "review_result" && (update ? e.operationId === update.id : e.seq > request)).at(-1);
     const test = history.filter((e) => e.type === "test_result" && (update ? e.operationId === update.id : e.seq > request)).at(-1);
     const diff = history.filter((e) => e.type === "diff_snapshot").at(-1);
     const report: TaskReport = {
       taskId: task.id, title: task.title, finalSeq, outcome,
+      ...(stop?.type === "review_no_progress" ? { reviewStop: { eventId: stop.id, reason: stop.reason, round: stop.round,
+        checkpointId: stop.checkpointId, reviewEventId: stop.reviewEventId, testEventId: stop.testEventId } } : {}),
       prUpdate: history.at(-1)?.type === "pr_update" ? (history.at(-1) as Extract<TaskEvent, { type: "pr_update" }>).update : undefined,
       conflict: history.at(-1)?.type === "pr_conflict" ? (history.at(-1) as Extract<TaskEvent, { type: "pr_conflict" }>).revision : undefined,
-      rounds: review?.type === "review_result" ? review.round : diff?.type === "diff_snapshot" ? diff.round : 0,
+      rounds: stop?.type === "review_no_progress" ? stop.round : review?.type === "review_result" ? review.round : diff?.type === "diff_snapshot" ? diff.round : 0,
       lastVerdict: review?.type === "review_result" ? review.verdict : null,
       findings: review?.type === "review_result" ? review.findings.slice(0, 5).map((f) => ({ ...f, message: f.message.slice(0, 500) })) : [],
-      test: update ? update.tests === "passed" ? "passed" : update.tests === "failed" ? "failed" : "none" : test?.type === "test_result" ? test.exitCode === 0 ? "passed" : "failed" : "none",
+      test: update ? update.tests === "passed" ? "passed" : update.tests === "failed" ? "failed" : "none" : stop?.type === "review_no_progress" && stop.reason === "tests_failed" ? "failed" : test?.type === "test_result" ? test.exitCode === 0 ? "passed" : "failed" : "none",
       filesChanged: diff?.type === "diff_snapshot" ? diff.filesChanged : 0,
       additions: diff?.type === "diff_snapshot" ? diff.additions : 0,
       deletions: diff?.type === "diff_snapshot" ? diff.deletions : 0,
