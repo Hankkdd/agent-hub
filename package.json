@@ -14,7 +14,8 @@
     "claude:login": "pnpm --filter @agent-hub/server exec tsx scripts/claude.ts",
     "images": "pnpm --filter @agent-hub/server exec tsx scripts/images.ts",
     "verify:images": "pnpm --filter @agent-hub/server exec tsx scripts/verify-images.ts",
-    "antigravity:prototype": "pnpm --filter @agent-hub/server exec tsx scripts/antigravity-prototype.ts"
+    "antigravity:prototype": "pnpm --filter @agent-hub/server exec tsx scripts/antigravity-prototype.ts",
+    "local-agent:prototype": "pnpm --filter @agent-hub/server exec tsx scripts/local-agent-prototype.ts"
   },
   "devDependencies": {
     "eslint": "^9.39.5",
