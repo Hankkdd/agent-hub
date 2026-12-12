@@ -15,6 +15,7 @@ import { isRemoteRequest, RemoteRejection, remoteScope, remoteTaskInput } from "
 import { HubError, type Hub } from "./core/hub";
 import { HostError, type Hosts } from "./tools/hosts";
 import { TaskListProjection } from "./core/task-list";
+import { analyticsProjects, analyticsResponse, decodeAnalyticsCursor } from "./core/analytics";
 import { DocumentError, DOCUMENT_BODY_BYTES, safeDocumentError, type Documents } from "./core/documents";
 
 const RECOVER_ACTIONS: RecoverAction[] = ["continue", "restart", "end"];
@@ -101,6 +102,7 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
 
   for (const route of ["/api/documents", "/api/documents/*"])
     app.use(route, async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+  app.use("/api/analytics", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   app.use("/api/*", requireToken(token, remoteToken));
   app.use("/api/*", remoteScope(remoteToken));
   const documents = () => {
@@ -226,6 +228,27 @@ export function createApp(hub: Hub, token: string, hosts?: Hosts, agentKey?: { k
   app.put("/api/tasks/:id/room/brief", async (c) => {
     const { brief } = await c.req.json<{ brief: string }>();
     return c.json(hub.updateRoomBrief(c.req.param("id"), brief));
+  });
+  app.get("/api/analytics", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const period = c.req.query("period") ?? "30d";
+    const project = c.req.query("project") ?? "all";
+    if (!["7d", "30d", "90d", "all"].includes(period) || !project || project.length > 4096) throw new HubError(400, "Invalid analytics selector");
+    const cursorValue = c.req.query("cursor");
+    const cursor = cursorValue === undefined ? null : decodeAnalyticsCursor(cursorValue);
+    if (cursorValue !== undefined && (!cursor || cursor.period !== period || cursor.project !== project || cursor.end > new Date().toISOString())) throw new HubError(400, "Invalid analytics cursor");
+    // Fix the half-open window before the synchronous task snapshot, before discovery can yield.
+    const end = cursor?.end ?? new Date().toISOString();
+    const initial = await new TaskListProjection(hub).list();
+    // Project discovery yields to the event loop. Re-read retained tasks after it finishes so a
+    // deletion during discovery cannot leave stale tasks or make events() throw a 404.
+    const known = new Set(initial.tasks.map(task => task.id));
+    const tasks = hub.listTasks().filter(task => known.has(task.id));
+    const history = tasks.flatMap(task => hub.events(task.id));
+    const result = analyticsResponse(tasks, history, initial.summaries, period as "7d" | "30d" | "90d" | "all", project, end, cursor?.after);
+    const initiallyKnown = analyticsProjects(initial.tasks, initial.summaries).projects.some(p => p.id === project);
+    if (project !== "all" && !result.projects.some(p => p.id === project) && !initiallyKnown) throw new HubError(400, "Invalid analytics project");
+    return c.json(result);
   });
   app.get("/api/task-list", async (c) => c.json(await new TaskListProjection(hub).list()));
   app.get("/api/tasks", (c) => c.json(hub.listTasks()));
