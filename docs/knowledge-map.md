@@ -170,7 +170,8 @@ This inventory classifies existing sources; no rules have been moved here.
   [usage normalization](../apps/server/src/core/invocation-usage.ts),
   [Codex aggregates](../apps/server/src/core/codex-usage.ts),
   [quota service](../apps/server/src/core/quota.ts), [quota recovery](../apps/server/src/core/quota-recovery.ts),
-  [shared usage types](../packages/shared/src/usage.ts).
+  [shared usage types](../packages/shared/src/usage.ts),
+  [read-only analytics projection](../apps/server/src/core/analytics.ts), and authenticated analytics route in [API](../apps/server/src/app.ts).
 - **Dependencies:** adapter observations feed persisted invocation events and the
   [task usage UI](../apps/web/src/components/task-usage.tsx). Account quota is a separate cached reading;
   consult source contracts before interpreting unknowns or comparing totals.
