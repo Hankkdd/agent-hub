@@ -2,10 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
-import { type Config, LocalPrototypeError, VERSIONS, harnessConfig } from "./config";
+import { type Config, LocalPrototypeError, VERSIONS, apiProtocol, harnessConfig, verifyVersion } from "./config";
 import { checked, container, run, type Command, type ProcessResult } from "./process";
 import { FIXTURES, VERIFIER, changedFiles, fixtureIdentity, seedFixture, validateAnswer, workspaceFiles, type Fixture } from "./fixtures";
 import { parseProtocol } from "./protocol";
+import { claudeBinary } from "../../src/agents/claude-docker";
 import { syntheticMcp } from "./mcp";
 export const TYPESCRIPT_ROOT = path.dirname(createRequire(import.meta.url).resolve("typescript/package.json"));
 const LABEL = "io.agent-hub.local-prototype";
@@ -39,6 +40,7 @@ export function containerArgs(config: Config, root: string, readOnly: boolean, n
     ...(verifier ? [...mount(workspace, "/work", true), ...mount(path.join(root, "verify.mjs"), "/verify.mjs", true), ...mount(TYPESCRIPT_ROOT, "/typescript", true), "--workdir", "/work"]
       : [...mount(workspace, workspace, readOnly), ...mount(path.join(workspace, ".git"), path.join(workspace, ".git"), true),
         ...mount(common, common, true), ...mount(path.join(root, "home"), "/home/prototype"), "--workdir", workspace]),
+    ...(config.harness === "claude" && !verifier ? mount(claudeBinary(), "/usr/local/bin/claude", true) : []),
     "--entrypoint", "sleep", config.image, "infinity"];
 }
 const git = (command: Command, cwd: string, args: string[]) => checked(command, "git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
@@ -51,57 +53,62 @@ export async function prepare(root: string, fixture: Fixture, config: Config, co
   await git(command, repo, ["add", "."]);
   await git(command, repo, ["commit", "-m", "Seed synthetic fixture"]);
   await git(command, repo, ["worktree", "add", "-b", "worker", workspace]);
-  const harness = harnessConfig(config, fixture.readOnly);
-  await fs.writeFile(path.join(home, harness.file), harness.content, { mode: 0o600 });
-  await fs.writeFile(path.join(home, "launch.json"), JSON.stringify({ command: harness.command, apiKey: config.apiKey }), { mode: 0o600 });
+  await writeHarness(root, config, fixture.readOnly);
   await fs.writeFile(path.join(root, "verify.mjs"), VERIFIER, { mode: 0o600 });
 }
-const BOOTSTRAP = `const fs=require('node:fs');const {spawnSync}=require('node:child_process');const x=JSON.parse(fs.readFileSync('/home/prototype/launch.json','utf8'));if(x.apiKey)process.env.LOCAL_PROTOTYPE_API_KEY=x.apiKey;if(x.mcpToken)process.env.LOCAL_PROTOTYPE_MCP_TOKEN=x.mcpToken;const r=spawnSync(x.command[0],x.command.slice(1),{stdio:'inherit',env:process.env});process.exit(r.status??1);`;
+async function writeHarness(root: string, config: Config, readOnly: boolean, mcp?: { url: string; token: string }): Promise<void> {
+  const settings = harnessConfig(config, readOnly, mcp), home = path.join(root, "home");
+  await fs.writeFile(path.join(home, settings.file), settings.content, { mode: 0o600 });
+  for (const [file, content] of Object.entries(settings.files ?? {})) await fs.writeFile(path.join(home, file), content, { mode: 0o600 });
+  const env = Object.fromEntries(settings.env.map(value => { const i = value.indexOf("="); return [value.slice(0, i), value.slice(i + 1)]; }));
+  if (config.apiKey) env.LOCAL_PROTOTYPE_API_KEY = config.apiKey;
+  if (mcp) env.LOCAL_PROTOTYPE_MCP_TOKEN = mcp.token;
+  if (config.harness === "claude") env.ANTHROPIC_AUTH_TOKEN = config.apiKey || randomUUID();
+  await fs.writeFile(path.join(home, "launch.json"), JSON.stringify({ command: settings.command, env, mcpUrl: mcp?.url, mcpToken: mcp?.token }), { mode: 0o600 });
+}
+// Keep credentials and endpoint configuration out of Docker argv and discard image-provided logins.
+const BOOTSTRAP = `const fs=require('node:fs');const {spawnSync}=require('node:child_process');const x=JSON.parse(fs.readFileSync('/home/prototype/launch.json','utf8'));for(const k of Object.keys(process.env)){if(/^(ANTHROPIC_|CLAUDE_|OPENAI_|CODEX_|OPENCODE_|LOCAL_PROTOTYPE_|OTEL_)/.test(k))delete process.env[k];}Object.assign(process.env,x.env);const r=spawnSync(x.command[0],x.command.slice(1),{stdio:'inherit',env:process.env});process.exit(r.status??1);`;
 export interface Report {
-  version: 1; evidence: "live"; harness: Config["harness"]; harnessVersion: string; imageDigest: string;
+  version: 1; evidence: "live"; apiProtocol: ReturnType<typeof apiProtocol>; harness: Config["harness"]; harnessVersion: string; imageDigest: string;
   modelHash: string; context: number; output: number; fixture: string; fixtureHash: string;
   outcome: "passed" | "failed" | "blocked" | "cancelled"; failure: string | null;
-  durationMs: number; turns: number | null; tools: number | null; toolErrors: number | null;
+  durationMs: number; turns: number | null; tools: number | null; toolErrors: number | null; diagnosticItems: number | null;
   observations: ReturnType<typeof parseProtocol>["observations"];
   accounting: "unverified_observations_not_totals"; costUsd: null; validationExitCode: number | null;
   changedFiles: number | null; mcpReadCalls: number | null; cleanup: "passed" | "failed";
 }
 export async function runFixture(config: Config, fixture: Fixture, root: string, signal: AbortSignal, command: Command = run): Promise<Report> {
   const started = Date.now();
-  const report: Report = { version: 1, evidence: "live", harness: config.harness, harnessVersion: VERSIONS[config.harness],
+  const report: Report = { version: 1, evidence: "live", apiProtocol: apiProtocol(config.harness), harness: config.harness, harnessVersion: VERSIONS[config.harness],
     imageDigest: config.image.slice(config.image.indexOf("sha256:")), modelHash: digest(config.model), context: config.context, output: config.output,
     fixture: fixture.id, fixtureHash: fixtureIdentity(fixture), outcome: "blocked", failure: null, durationMs: 0,
-    turns: null, tools: null, toolErrors: null, observations: [], accounting: "unverified_observations_not_totals", costUsd: null,
+    turns: null, tools: null, toolErrors: null, diagnosticItems: null, observations: [], accounting: "unverified_observations_not_totals", costUsd: null,
     validationExitCode: null, changedFiles: null, mcpReadCalls: null, cleanup: "passed" };
   let mcp: Awaited<ReturnType<typeof syntheticMcp>> | undefined;
   try {
     await prepare(root, fixture, config, command);
     if (fixture.id === "diagnosis") {
       mcp = await syntheticMcp(path.join(root, "work"));
-      const settings = harnessConfig(config, fixture.readOnly, mcp);
-      await fs.writeFile(path.join(root, "home", settings.file), settings.content, { mode: 0o600 });
-      await fs.writeFile(path.join(root, "home/launch.json"), JSON.stringify({ command: settings.command, apiKey: config.apiKey, mcpToken: mcp.token, mcpUrl: mcp.url }), { mode: 0o600 });
+      await writeHarness(root, config, fixture.readOnly, mcp);
     }
     const workspace = path.join(root, "work"), before = await workspaceFiles(workspace);
     const name = `hub-local-prototype-${randomUUID()}`;
     let result!: ProcessResult;
     await container(command, name, containerArgs(config, root, fixture.readOnly, "bridge"), async () => {
       const version = await checked(command, "docker", ["exec", name, config.harness, "--version"], { signal });
-      const actual = version.stdout.trim();
-      if (actual !== VERSIONS[config.harness] && actual !== `codex-cli ${VERSIONS[config.harness]}`) throw new LocalPrototypeError("VERSION_MISMATCH");
-      const env = harnessConfig(config, fixture.readOnly).env.flatMap(value => ["--env", value]);
-      result = await command("docker", ["exec", "-i", ...env, name, "node", "-e", BOOTSTRAP], { signal, timeoutMs: config.timeoutMs, input: fixture.prompt });
+      verifyVersion(config.harness, version.stdout);
+      result = await command("docker", ["exec", "-i", name, "node", "-e", BOOTSTRAP], { signal, timeoutMs: config.timeoutMs, input: fixture.prompt });
     }, signal);
     if (mcp) { report.mcpReadCalls = mcp.reads(); mcp.close(); mcp = undefined; }
     if (result.failure || result.exitCode !== 0) {
       report.outcome = result.failure === "cancelled" ? "cancelled" : "failed";
       report.failure = result.failure?.toUpperCase() ?? "HARNESS_FAILED";
       // A failed process can still have useful bounded numeric observations, but never success.
-      try { const parsed = parseProtocol(config.harness, result.stdout); Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, observations: parsed.observations }); } catch { /* Partial output remains unverified. */ }
+      try { const parsed = parseProtocol(config.harness, result.stdout, config.model); Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, diagnosticItems: parsed.diagnosticItems, observations: parsed.observations }); } catch { /* Partial output remains unverified. */ }
       return report;
     }
-    const parsed = parseProtocol(config.harness, result.stdout);
-    Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, observations: parsed.observations });
+    const parsed = parseProtocol(config.harness, result.stdout, config.model);
+    Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, diagnosticItems: parsed.diagnosticItems, observations: parsed.observations });
     const changed = changedFiles(before, await workspaceFiles(workspace));
     report.changedFiles = changed.length;
     if (changed.some(name => !fixture.allowed.includes(name))) throw new LocalPrototypeError("OUT_OF_SCOPE_CHANGE");
