@@ -1,11 +1,11 @@
-export type PhoneView = { screen: "list" | "devices" | "new-chat" } | { screen: "task"; taskId: string } | { screen: "documents"; documentId?: string };
+export type PhoneView = { screen: "list" | "devices" | "new-chat" | "analytics" } | { screen: "task"; taskId: string } | { screen: "documents"; documentId?: string };
 type NavigationHistory = Pick<History, "state" | "pushState" | "replaceState" | "back">;
 
 export function readPhoneView(state: unknown): PhoneView | null {
   if (!state || typeof state !== "object" || !("agentHubPhone" in state)) return null;
   const view = state.agentHubPhone;
   if (!view || typeof view !== "object" || !("screen" in view)) return null;
-  if (view.screen === "list" || view.screen === "devices" || view.screen === "new-chat") return { screen: view.screen };
+  if (view.screen === "list" || view.screen === "devices" || view.screen === "new-chat" || view.screen === "analytics") return { screen: view.screen };
   if (view.screen === "task" && "taskId" in view && typeof view.taskId === "string" && view.taskId) return { screen: "task", taskId: view.taskId };
   if (view.screen === "documents") {
     const id = "documentId" in view ? view.documentId : undefined;

@@ -1,3 +1,4 @@
+import { AnalyticsView } from "@/components/analytics-view";
 import { DocumentWorkspace } from "@/components/document-workspace";
 import { DocumentWorkspaceModel } from "@/lib/document-workspace-model";
 import { AntigravityDialog, ClaudeLoginDialog } from "@/components/antigravity-dialog";
@@ -65,6 +66,8 @@ export function App() {
       <div className="app-shell flex h-dvh bg-background text-foreground max-md:overflow-hidden">
         <div className={cn("min-w-0 shrink-0 max-md:h-full max-md:w-full", navigation.screen !== "list" && "max-md:hidden")}>
           <Sidebar
+            onAnalytics={() => navigate({ screen: "analytics" })}
+            analyticsOpen={view === "analytics"}
             onDocuments={() => navigate({ screen: "documents", ...(documentState.editor ? { documentId: documentState.editor.base.id } : {}) })}
             documentsOpen={view === "documents"}
             documentsDirty={documents.protectedDraft() || documents.hasSuggestionMaterial() || documentState.createUnknown !== null}
@@ -94,6 +97,8 @@ export function App() {
                 onCreated={selectTask}
               />
             </ErrorBoundary>
+          ) : view === "analytics" ? (
+            <ErrorBoundary label={t("analytics.title")}><AnalyticsView onBack={back} onTask={selectTask} /></ErrorBoundary>
           ) : view === "devices" ? (
             <ErrorBoundary label={t("app.devices")}>
               <DevicesView onBack={back} />
