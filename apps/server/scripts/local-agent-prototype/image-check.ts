@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { openDb } from "../../src/db/index";
 import { Hosts } from "../../src/tools/hosts";
 import { ToolServer } from "../../src/tools/mcp";
-import { type Config, LocalPrototypeError, VERSIONS } from "./config";
+import { type Config, LocalPrototypeError, VERSIONS, verifyVersion } from "./config";
 import { FIXTURES } from "./fixtures";
 import { checked, container, run, type Command } from "./process";
 import { cleanup, containerArgs, prepare, withState } from "./runner";
@@ -22,7 +22,7 @@ export async function imageCheck(config: Config, dataRoot: string, signal: Abort
         const name = `hub-local-prototype-${randomUUID()}`;
         await container(command, name, containerArgs(config, root, readOnly, "none"), async () => {
           const version = await checked(command, "docker", ["exec", name, config.harness, "--version"], { signal });
-          if (![VERSIONS[config.harness], `codex-cli ${VERSIONS[config.harness]}`].includes(version.stdout.trim())) throw new LocalPrototypeError("VERSION_MISMATCH");
+          verifyVersion(config.harness, version.stdout);
           const probe = `const fs=require('node:fs'),assert=require('node:assert/strict'),cp=require('node:child_process');
 assert.equal(process.versions.node.split('.')[0],'22');assert.notEqual(process.getuid(),0);assert.equal(fs.existsSync('/var/run/docker.sock'),false);
 assert.equal(fs.existsSync('/home/prototype/auth.json'),false);
