@@ -24,8 +24,8 @@ export function activityLabel(activity: string | null): string | null {
   return activity === "Building the toolchain image (first time only)…" ? t("activity.buildingToolchain") : activity;
 }
 
-export function statusLabel(status: TaskStatus): string {
-  return t(STATUS[status].label);
+export function statusLabel(status: string): string {
+  return Object.hasOwn(STATUS, status) ? t(STATUS[status as TaskStatus].label) : status;
 }
 
 const WORKFLOW_KEYS: Record<WorkflowId, TranslationKey> = {

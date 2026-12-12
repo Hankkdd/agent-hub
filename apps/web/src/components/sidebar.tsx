@@ -36,6 +36,8 @@ export function Sidebar(props: {
   onSelect: (id: string) => void;
   onNew: () => void;
   onNewChat: () => void;
+  onAnalytics?: () => void;
+  analyticsOpen?: boolean;
   devicesOpen: boolean;
   onDevices: () => void;
   onDocuments?: () => void;
@@ -101,6 +103,7 @@ export function Sidebar(props: {
           </div>
         </div>
         <Button variant={props.documentsOpen ? "secondary" : "ghost"} className="mx-2 mb-2 justify-start" onClick={props.onDocuments} aria-current={props.documentsOpen ? "page" : undefined}>{t("documents.title")}{props.documentsDirty ? " *" : ""}</Button>
+        <Button variant={props.analyticsOpen ? "secondary" : "ghost"} className="mx-2 mb-2 justify-start" onClick={props.onAnalytics} aria-current={props.analyticsOpen ? "page" : undefined}>{t("analytics.title")}</Button>
         <QuotaSummary claudeRuntime={props.claudeRuntime} state={props.quota} refresh={props.refreshQuota} onClaudeLogin={props.onClaudeLogin} />
         <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
           {shortcuts.length > 0 && <section className="px-2 pb-3" aria-label={t("sidebar.pinned")}>

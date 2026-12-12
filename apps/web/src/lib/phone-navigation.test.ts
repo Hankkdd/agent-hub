@@ -107,3 +107,12 @@ it("desktop non-document navigation keeps the existing in-memory-only strategy",
   navigateDesktopHistory(history, task, { screen: "devices" }, href);
   expect(history.entries).toEqual(before);
 });
+
+it("keeps analytics in phone history and returns to the list", () => {
+  const history = new MemoryHistory();
+  initializePhoneHistory(history, list, href);
+  navigatePhoneHistory(history, { screen: "analytics" }, href);
+  expect(readPhoneView(history.state)).toEqual({ screen: "analytics" });
+  navigatePhoneHistory(history, list, href);
+  expect(readPhoneView(history.state)).toEqual(list);
+});

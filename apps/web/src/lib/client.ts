@@ -1,3 +1,4 @@
+import { analyticsUrl, isAnalyticsResponse, type AnalyticsQuery, type AnalyticsResponse } from "./analytics";
 import type { FolderListing, KnownRepositories, RepositorySuggestions, RepoSettingsResponse, RoomCreateInput, RoomMessageInput } from "@agent-hub/shared";
 import type { SuggestionApi } from "./document-suggestions";
 import type { ImportSuggestionInput, SuggestionImportResult, SuggestionList, SuggestionDetail, SuggestionAcceptResult, SuggestionRejectResult } from "@agent-hub/shared";
@@ -41,6 +42,7 @@ export type Connection = "connecting" | "live" | "reconnecting" | "unauthorized"
  * anything changes.
  */
 export interface HubClient extends SuggestionApi {
+  analytics(query: AnalyticsQuery): Promise<AnalyticsResponse>;
   createRoom(input: RoomCreateInput): Promise<Task>;
   findRoom(documentId: string): Promise<{ room: Task | null }>;
   sendRoomMessage(taskId: string, input: RoomMessageInput & { images?: ImageUpload[] }): Promise<void>;
@@ -126,6 +128,11 @@ export interface HubClient extends SuggestionApi {
 }
 
 class HttpClient implements HubClient {
+  async analytics(query: AnalyticsQuery): Promise<AnalyticsResponse> {
+    const response = await this.get<unknown>(analyticsUrl(query));
+    if (!isAnalyticsResponse(response)) throw new Error("Invalid analytics response");
+    return response;
+  }
   async createRoom(input: RoomCreateInput): Promise<Task> {
     const task = await this.post<Task>("/api/rooms", input); this.upsertTask(task); return task;
   }
