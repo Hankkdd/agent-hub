@@ -160,6 +160,19 @@ This inventory classifies existing sources; no rules have been moved here.
   [image builds](../apps/server/src/docker/images.ts) affect Codex. Gemini is isolated chat, not a
   repository/tool-capable peer. Validate with scripted adapters, not live models.
 
+## Local coding harness prototype
+
+- **Read when:** evaluating local inference harnesses before production adapter registration.
+- **Documents:** [prototype runbook](runbook/local-agent-prototype.md), including version pins,
+  explicit live budget, containment checks, measurement limits and the go/no-go rubric.
+- **Code:** [CLI](../apps/server/scripts/local-agent-prototype.ts),
+  [runner](../apps/server/scripts/local-agent-prototype/runner.ts),
+  [protocols](../apps/server/scripts/local-agent-prototype/protocol.ts),
+  [fixtures and verifier](../apps/server/scripts/local-agent-prototype/fixtures.ts).
+- **Tests:** [offline scripted regressions](../apps/server/test/local-agent-prototype.test.ts).
+- **Boundary:** isolated synthetic repositories, explicit model opt-in, no production AgentAdapter,
+  default changes, autonomous delegation, cloud fallback or proven token savings.
+
 ## Usage tracking and quota
 
 - **Read when:** inspecting token evidence, resumed-call baselines, account allowance or quota pauses.
