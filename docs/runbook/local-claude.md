@@ -111,6 +111,14 @@ use failure backoff retries. Numeric producer observations are retained under
 The invocation pipeline therefore leaves additive totals and savings unknown instead of treating local
 inference as zero-cost cloud usage. Usage details still expose the recorded source observations.
 
+For local-authored implementation/review tasks, automatic and regenerated diff explanations also use
+the local adapter and the author's selected model. They use native structured output with filesystem,
+shell and MCP tools disabled. This takes precedence over the cloud `AGENT_HUB_EXPLAIN_AGENT` setting:
+an explanation failure remains a visible auxiliary error and never falls back to Claude/Codex/Gemini.
+The explicitly selected cloud reviewer still runs normally. Cloud-authored tasks retain their existing
+explanation routing and quota fallback. This removes subscription-consuming explanation invocations;
+it does not establish a numeric percentage of subscription quota saved.
+
 Only the local endpoint configuration and current MCP grant enter private launch files. Docker argv
 contains neither key nor MCP token. Literal/JSON-escaped credentials are redacted from errors, tool
 text and streaming text, including credentials split across stream chunks. The Docker bridge remains

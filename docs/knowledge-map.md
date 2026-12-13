@@ -108,6 +108,10 @@ This inventory classifies existing sources; no rules have been moved here.
 
 ## Task and workflow
 
+- **Repeated reads and review context:** [behavior and evaluation](context-replay.md),
+  [shared prompts](../apps/server/src/core/prompts.ts),
+  [durable reviewer handoff](../apps/server/src/core/review-handoff.ts),
+  [restart/replacement regression](../apps/server/test/review-context.test.ts).
 - **Read when:** changing task lifecycle, scheduling, event replay, restart recovery or workflow behavior.
 - **Documents:** [design](design.md), sections 4–8; [repository layout](configuration.md#layout).
 - **Code:** [Hub](../apps/server/src/core/hub.ts), [workflows](../apps/server/src/core/workflows/),

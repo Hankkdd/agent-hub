@@ -134,8 +134,8 @@ model; this option does not require a Claude subscription login. Local Codex is 
 | `AGENT_HUB_CLAUDE_MODEL` | Claude Code's default | e.g. `haiku`, `sonnet`, `opus` |
 | `AGENT_HUB_CLAUDE_PERMISSION` | `auto` | A classifier allows or denies each tool call and asks you in the web UI (Allow / Deny) only when it cannot decide. `bypassPermissions` runs everything unasked; `default` asks about anything that is not read-only |
 | `AGENT_HUB_CLAUDE_SETTINGS` | `user,project,local` | Which Claude Code settings apply (CLAUDE.md, MCP servers, hooks) |
-| `AGENT_HUB_EXPLAIN_AGENT` | `gemini` if registered, otherwise `codex` | Adapter for final committed diff explanations; explicit `gemini`, `codex` or `claude` overrides the default |
-| `AGENT_HUB_EXPLAIN_EFFORT` | `low` | Reasoning effort for diff explanations (ignored by Gemini); at most one quota fallback, without affecting review/merge |
+| `AGENT_HUB_EXPLAIN_AGENT` | `gemini` if registered, otherwise `codex` | Final committed diff explanations for cloud-authored tasks; accepts `gemini`, `codex` or `claude`. Local-authored tasks always use local inference to preserve subscription quota, including regeneration |
+| `AGENT_HUB_EXPLAIN_EFFORT` | `low` | Reasoning effort for cloud diff explanations (ignored by Gemini and local inference); at most one cloud quota fallback. Local explanation failures never fall back to a subscription and do not affect review/merge |
 | `AGENT_HUB_CODEX_MODEL` | Codex's default | Model for Codex |
 | `AGENT_HUB_TOOLS_PORT` | `8788` | Agent Hub's MCP tool server (ssh). Bound to the docker bridge gateway so Codex's containers reach it; each agent turn gets its own bearer token, revoked when the turn ends |
 | `AGENT_HUB_E3SYNC_BIN` | unset | Absolute path to an [e3sync](#e3-tools) binary; agents get no E3 tools without it |

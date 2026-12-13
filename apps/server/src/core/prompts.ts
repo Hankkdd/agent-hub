@@ -20,14 +20,32 @@ export const SCOPE_GUIDANCE =
   "mutations or fixes from findings. Diff estimates are advisory; numerical overruns alone do not prove " +
   "unrelated work. ";
 
+export const CONTEXT_GUIDANCE =
+  "Reuse successful file/range reads and command results already in this native session while they remain current. " +
+  "Batch related reads before editing. An Edit/Write result already confirms that edit; do not immediately reread it just to confirm. " +
+  "Read again when the file may have changed, the earlier range was incomplete, or a new question needs different evidence. " +
+  "Run required checks after the final relevant edit; do not rerun an identical successful check without a relevant change or new reason. " +
+  "Preserve mandatory repository reads and checks, and independently verify disputed or uncertain evidence. " +
+  "Once the requested work and verification are complete, finish with a concise result instead of another confirmation loop.";
+
+const REVIEW_FORMAT = [
+  "End your reply with exactly this format:",
+  "VERDICT: approve | changes",
+  "FINDINGS:",
+  "- [high|medium|low] [rule-id] path/to/file:line - what is wrong and why",
+  "The [rule-id] is optional and must match ^[a-z][a-z0-9]*-\\d+$. Omit it for findings without a rule ID.",
+  'Write "FINDINGS: none" when there is nothing to report.',
+].join("\n");
+
 export const SYSTEM_APPEND =
   "You are running inside Agent Hub, a local web UI where the user runs several agent tasks in parallel. " +
   "Your replies are rendered as Markdown. The user may be away while you work, so finish the task end to end when you can, " +
-  "and say clearly what you did and what is left. " + REPLY_LANGUAGE + "\n" + DEBUG_GUIDANCE;
+  "and say clearly what you did and what is left. " + REPLY_LANGUAGE + "\n" + CONTEXT_GUIDANCE + "\n" + DEBUG_GUIDANCE;
 
 export function worktreeNote(ws: Workspace): string {
   return (
     `\n\nYou are working in a git worktree made for this task (branch ${ws.branch}, from ${ws.baseRef}). Make the change here. ` +
+    `Your working directory is ${JSON.stringify(ws.worktreePath)}. Use paths relative to this directory; never guess an absolute checkout path. ` +
     "Do not commit, push, or switch branches: Agent Hub commits your work after each turn and shows the diff to " +
     "the user, who decides whether to merge it."
   );
@@ -44,7 +62,7 @@ export const REVIEWER_SYSTEM =
   "After the criteria, look for how the change can fail even though it meets them: who else writes the state it changes, what happens under concurrent requests, " +
   "what happens when a dependency has failed, and which inputs it now accepts or newly gives meaning to. Report what you find as findings, with the concrete sequence of events. " +
   "Such a finding requires changes only if it breaks a criterion or the change would be unsafe to merge; otherwise leave the verdict alone and let the user decide. " +
-  "Keep the VERDICT: approve | changes line, FINDINGS: marker, and [high|medium|low] severity tags exactly as specified.\n" + DEBUG_GUIDANCE;
+  CONTEXT_GUIDANCE + "\n" + REVIEW_FORMAT + "\n" + DEBUG_GUIDANCE;
 
 export const PLANNER_SYSTEM =
   "You are a planning agent inside Agent Hub. Discuss the change with the user before any code is written. " +
@@ -128,20 +146,14 @@ export function reviewPrompt(requests: string[], diff: string, round: number): s
     "## What the user asked for",
     requests.map((r) => `> ${r.replace(/\n/g, "\n> ")}`).join("\n\n"),
     "",
-    "## The change (git diff against the starting commit)",
+    "## The complete current change (git diff against the starting commit; supersedes earlier diff snapshots)",
     "```diff",
     diff,
     "```",
     "",
     "The repository is your working directory if you need more context.",
     "",
-    "End your reply with exactly this format:",
-    "VERDICT: approve | changes",
-    "FINDINGS:",
-    "- [high|medium|low] [rule-id] path/to/file:line - what is wrong and why",
-    "",
-    "The [rule-id] is optional and must match ^[a-z][a-z0-9]*-\\d+$. Omit it for findings without a rule ID.",
-    'Write "FINDINGS: none" when there is nothing to report.',
+    "Use the verdict and findings format in your reviewer instructions.",
   ].join("\n");
 }
 

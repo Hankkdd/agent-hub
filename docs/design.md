@@ -124,6 +124,11 @@ schemas use the same `outputSchema` interface as cloud Claude/Codex. Local usage
 separate producer with unknown scope/cache semantics and unknown cost, so no additive savings are
 inferred. See [local setup and limits](runbook/local-claude.md). Local Codex is deferred.
 
+Local-authored tasks also generate their committed diff explanations locally, using native structured
+output and the author's model with tools disabled. This routing overrides the cloud explainer setting
+and never falls back to a subscription. Explanation failures remain non-gating auxiliary errors; the
+explicitly selected cloud reviewer still runs. Cloud-authored tasks keep their existing explainer route.
+
 ### 5.2 Workflow 介面
 
 ```ts
