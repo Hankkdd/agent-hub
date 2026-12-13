@@ -9,6 +9,7 @@ import type { Outcome, TurnImages, WorkflowDeps } from "./types";
 import { reviewInputDiagnostics, type ReviewInputBasis } from "../invocations";
 import { reviewSourceTree } from "../../workspace/review-source";
 import { reviewContextHash, reviewMadeNoProgress } from "../review-progress";
+import { reviewerHandoff } from "../review-handoff";
 
 const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local Claude" };
 export const reviewRequestsHash = (requests: string[]) => createHash("sha256").update(JSON.stringify(requests)).digest("hex");
@@ -80,9 +81,8 @@ export async function reviewWorkflow(deps: WorkflowDeps, task: Task, prompt: str
       progress: resumedReview ? { ...progress, authorStartSeq: pending.progress?.authorStartSeq ?? authorStartSeq } : progress });
     const observed = reviewInputDiagnostics(reviewer.id, requests, diff, previousReviewInput);
     previousReviewInput = observed.basis;
-    const previous = history.filter(e => e.type === "review_result");
-    const reviewPromptText = reviewPrompt(requests, diff, round) + (configuredAt && previous.length
-      ? `\nPrevious findings (verify against the current source):\n${JSON.stringify(previous.map(e => ({ round: e.round, findings: e.findings })))}` : "");
+    const currentReviewer = deps.getTask(task.id).sessions.find(session => session.id === reviewer.id)!;
+    const reviewPromptText = reviewPrompt(requests, diff, round) + reviewerHandoff(currentHistory, currentReviewer);
     const r = await deps.streamAgent(task, reviewer, reviewPromptText, ac, { round, systemPrompt: reviewSystem, readOnly: true, activity: `${R} reviewing (${roundLabel})`, inputDiagnostics: { review: observed.metadata } });
     await resetWorktree(ws.worktreePath); // a reviewer may not leave changes behind, whatever it did
     if (ac.signal.aborted || !r.ok) return r;
