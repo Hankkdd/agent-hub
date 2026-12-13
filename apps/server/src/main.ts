@@ -1,3 +1,6 @@
+import { localClaudeConfig } from "./agents/local-config";
+import { LocalClaudeAdapter } from "./agents/local-claude";
+import { removeLocalOrphans } from "./agents/local-claude-docker";
 import { ClaudeLogin } from "./claude-login/login";
 import { AntigravityLogin } from "./antigravity/login";
 import { GoogleAccount } from "./google/auth";
@@ -61,13 +64,15 @@ const config = {
 };
 
 fs.mkdirSync(config.dataDir, { recursive: true });
+const local = localClaudeConfig(config.dataDir);
+if (local) await removeLocalOrphans(local);
 const db = openDb(path.join(config.dataDir, "agent-hub.db"));
 const agentKey = ensureAgentKey(config.dataDir);
 const hosts = new Hosts(db, config.dataDir, agentKey.keyPath);
 const tools = new ToolServer(hosts, config.e3syncBin ? new E3Tools(config.e3syncBin) : undefined);
 // An agent in a container reaches the host at the bridge's gateway; one on the host can use it too.
 // Without docker there is no container to serve, so loopback is enough.
-const toolsHost = config.codexRuntime === "docker" || config.claudeRuntime === "docker" ? dockerGateway() : "127.0.0.1";
+const toolsHost = config.codexRuntime === "docker" || config.claudeRuntime === "docker" || local ? dockerGateway() : "127.0.0.1";
 const toolsUrl = await tools.listen(toolsHost, config.toolsPort);
 const deployer = new Deployer({
   enabled: process.env.AGENT_HUB_DEPLOY_ENABLED === "1", checkout: ROOT, dataDir: config.dataDir,
@@ -87,6 +92,7 @@ const hub = new Hub({
   maxConcurrent: config.maxConcurrent,
   referenceDirs: config.referenceDirs,
   agents: {
+    ...(local ? { local: new LocalClaudeAdapter(local) } : {}),
     ...(gemini ? { gemini } : {}),
     claude: new ClaudeAdapter({ model: config.claudeModel, permissionMode: config.claudePermission, settingSources: config.claudeSettings,
       runtime: config.claudeRuntime, claudeHome: path.join(config.dataDir, "claude-home"), cacheDir: path.join(config.dataDir, "cache") }),

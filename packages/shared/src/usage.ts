@@ -27,7 +27,7 @@ export type CodexAccountingBlocker = "legacy_observation" | "producer_unverified
   "incomplete_snapshot" | "zero_snapshot" | "multiple_snapshots" | "counter_decrease";
 /** Only numeric allowlisted observations; never SDK envelopes. */
 export interface UsageObservation {
-  source: "claude.result.modelUsage" | "codex.turn.completed.usage" | "fake";
+  source: "local.claude.result.modelUsage" | "claude.result.modelUsage" | "codex.turn.completed.usage" | "fake";
   version: string;
   runtimeVersion: string | null;
   scope: UsageScope;

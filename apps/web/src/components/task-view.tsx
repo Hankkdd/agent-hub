@@ -150,6 +150,7 @@ export function TaskView({ task, onSelectTask, onBack }: { onBack: () => void; t
         </div>
       )}
       <Composer
+        textOnly={["local", "gemini"].includes(activeMainSession(task)?.agent ?? "")}
         inputRef={composer}
         placeholder={plannerId ? t("planner.replyThere", { title: plannerTitle }) : task.status === "paused" && task.options.quotaPause ? t("composer.quotaPlaceholder") : undefined}
         running={task.status === "running" || task.status === "waiting_user"}

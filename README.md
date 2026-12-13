@@ -10,6 +10,9 @@ while you keep the final say on what gets merged.
 
 ## Features
 
+- **Local coding agent (experimental):** opt in to Claude Code backed by a self-hosted Qwen or other
+  compatible inference service for chat, planning, implementation and review. See the
+  [local Claude setup](docs/runbook/local-claude.md).
 - **Chat:** talk to one agent, optionally in a working directory, with live streamed replies.
 - **Plan:** discuss a change in a read-only checkout, agree on a specification, and hand it
   to an implementation task; results return to the planning conversation.
@@ -50,7 +53,8 @@ restart. See the [operating guide](docs/configuration.md) for workflow limits an
 - **Docker** accessible to the user running Hub; Codex turns run in containers by default,
   and video processing uses a separate media container.
 - **[mise](https://mise.jdx.dev)** to install the pinned Node 22 and pnpm 10 toolchain.
-- A **Claude Code login and/or a ChatGPT login for Codex**, for whichever agents you use.
+- A **Claude Code login and/or a ChatGPT login for Codex**, for whichever agents you use. The optional
+  local provider uses its configured inference endpoint instead of a subscription login.
 
 See [host requirements](docs/runbook/host-requirements.md) for login commands,
 container setup and network limitations.

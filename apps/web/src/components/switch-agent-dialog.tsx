@@ -10,7 +10,7 @@ export function handoffControlState(task: Task, events: TaskEvent[]) {
   const current = activeMainSession(task);
   const last = events.filter((e) => ["handoff_started", "handoff_completed", "handoff_failed"].includes(e.type)).at(-1);
   // Gemini is direct chat only; handoff generation remains on Claude and Codex.
-  return { current, eligible: current?.agent !== "gemini" && ["chat", "plan"].includes(task.workflow) && !!current,
+  return { current, eligible: current?.agent !== "gemini" && current?.agent !== "local" && ["chat", "plan"].includes(task.workflow) && !!current,
     preparing: last?.type === "handoff_started",
     // A paused task holds queued messages by design; they move to the new agent.
     incompatible: task.status === "running" || task.status === "waiting_user" || events.some((e) => (e.type === "user_message" && e.queued && task.status !== "paused") || (e.type === "waiting_user" && !e.answer)) };

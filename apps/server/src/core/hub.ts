@@ -1,3 +1,4 @@
+import { isCodingAgent } from "@agent-hub/shared";
 import { Diagnostics } from "./diagnostics";
 import { redactSecrets } from "./redact";
 import { RepositorySuggestionsService } from "./repository-suggestions";
@@ -126,7 +127,7 @@ export interface HubOptions {
   ensureToolchainImage?: typeof ensureToolchainImage;
 }
 
-const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local Claude" };
 
 /**
  * The core: tasks, sessions and events in SQLite, a live stream of changes, the scheduler that runs
@@ -532,7 +533,7 @@ export class Hub {
     let outputSchema: TaskOptions["outputSchema"];
     if (input.outputSchema !== undefined) {
       if (wf !== "chat") throw new HubError(400, "outputSchema is only supported for chat tasks");
-      if (agent !== "codex" && agent !== "claude") throw new HubError(400, "outputSchema is not supported for Gemini; use Codex or Claude");
+      if (!isCodingAgent(agent)) throw new HubError(400, "outputSchema is not supported for Gemini; use a coding agent");
       const schema = input.outputSchema;
       if (schema === null || typeof schema !== "object" || Array.isArray(schema) || ![Object.prototype, null].includes(Object.getPrototypeOf(schema)))
         throw new HubError(400, "outputSchema must be a plain JSON object");
@@ -546,6 +547,8 @@ export class Hub {
     if ((agent === "gemini" && wf !== "chat") || input.reviewer === "gemini")
       throw new HubError(400, "Gemini supports chat only; it cannot run plan, implement, review or video tasks");
     if (agent === "gemini" && input.images?.length) throw new HubError(400, "Gemini chat does not support images yet");
+    if (agent === "local" && !["chat", "plan", "implement", "review"].includes(wf)) throw new HubError(400, "Local Claude supports chat, plan, implement and review");
+    if (agent === "local" && input.images?.length) throw new HubError(400, "Local Claude supports text only");
     const reviewerModel = reviewer === defaultAgent(wf, "reviewer") ? defaultModel(wf, "reviewer") : undefined;
     const main = { agent, model: input.model?.trim() || null, effort: input.effort ?? defaultEffort(wf, wf === "review" ? "author" : "main") };
     const roles: { agent: AgentKind; role: Session["role"]; model: string | null; effort: EffortLevel }[] =
@@ -565,6 +568,8 @@ export class Hub {
           : [];
     if (roles.length === 0) throw new HubError(400, `The ${input.workflow} workflow is not available yet.`);
     for (const r of roles) if (!this.opts.agents[r.agent]) throw new HubError(400, `${AGENT_LABEL[r.agent] ?? r.agent} is not connected.`);
+    for (const role of roles) if (role.agent === "local" && role.model && !(await this.models()).local?.some(model => model.id === role.model))
+      throw new HubError(400, "Local model is unavailable; refresh the model catalogue");
 
     const selectedNumber = input.issue === undefined ? sourceProposal?.issue?.number : input.issue;
     let selectedIssue: IssueReference | undefined;
@@ -748,6 +753,7 @@ export class Hub {
       quote = { eventId: event.id, author, text, part: reply.part !== undefined };
     }
     if (room.selection !== undefined) selection = new Documents(this.db).validateSelection(task.options.room!.documentId, room.selection);
+    if (activeMainSession(task)?.agent === "local" && uploads?.length) throw new HubError(400, "Local Claude supports text only");
     if (activeMainSession(task)?.agent === "gemini" && uploads?.length) throw new HubError(400, "Gemini chat does not support images yet");
     const update = lastPrUpdate(this.events(taskId));
     if (update && (update.owned || !updateFinished(update))) throw new HubError(409, "Retained PR update must be retried or safely abandoned explicitly before ordinary task turns");
@@ -833,7 +839,7 @@ export class Hub {
   /** Auxiliary calls reserve a normal concurrency slot without running a workflow. */
   async validateWorkerOverrides(input: WorkerOverrides): Promise<void> {
     for (const [agent, model, effort] of [[input.agent, input.model, input.effort], [input.reviewer, input.reviewerModel, input.reviewerEffort]] as const) {
-      if (agent !== undefined && !["claude", "codex"].includes(agent)) throw new HubError(400, "Worker agents must be Claude or Codex");
+      if (agent !== undefined && !isCodingAgent(agent)) throw new HubError(400, "Worker agent must be a coding agent");
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort)) throw new HubError(400, "Invalid effort");
       if (model !== undefined && (typeof model !== "string" || model.length > 200)) throw new HubError(400, "Invalid model");
       if (agent && !this.opts.agents[agent]) throw new HubError(400, "Agent is not connected");
@@ -852,7 +858,7 @@ export class Hub {
       Object.keys(input).some(k => !["expectedSessionId", "agent", "model", "effort", "reason", "resume"].includes(k)) ||
       typeof input.expectedSessionId !== "string" || !input.expectedSessionId ||
       typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000 ||
-      !["claude", "codex"].includes(input.agent) || (input.effort !== undefined && !EFFORT_LEVELS.includes(input.effort)) ||
+      !isCodingAgent(input.agent) || (input.effort !== undefined && !EFFORT_LEVELS.includes(input.effort)) ||
       (input.resume !== undefined && typeof input.resume !== "boolean")) throw new HubError(400, "Invalid reviewer configuration");
     const check = () => {
       validate?.();
@@ -911,6 +917,8 @@ export class Hub {
       throw new HubError(400, "Expected target and expectedSessionId");
     const task = this.getTask(taskId);
     // Handoff summaries stay on the two general-purpose adapters in this chat-only step.
+    if (input.target === "local" || activeMainSession(task)?.agent === "local")
+      throw new HubError(400, "Local Claude supports native session resume; cross-provider handoff is not available yet");
     if (input.target === "gemini" || activeMainSession(task)?.agent === "gemini")
       throw new HubError(400, "Gemini supports direct chat only; agent handoff is unavailable");
     if (!["chat", "plan"].includes(task.workflow)) throw new HubError(409, "Only chat and plan support handoff");
@@ -1865,7 +1873,8 @@ export class Hub {
       }
       const turnImages = [...(handoffDelivery?.files ?? []), ...(o.images ?? [])];
       const run = this.measuredRun(adapter, {
-        ...(o.outputSchema !== undefined && (session.agent === "codex" || session.agent === "claude") ? { outputSchema: o.outputSchema } : {}),
+        role: session.role,
+        ...(o.outputSchema !== undefined && isCodingAgent(session.agent) ? { outputSchema: o.outputSchema } : {}),
         recent: session.agent === "gemini" ? o.recent : undefined,
         prompt: task.options.ticket && (session.role === "main" || session.role === "author") ? `This work is for ${task.options.ticket}.\n\n${prompt}` : prompt,
         cwd: task.options.planCheckout?.path ?? task.cwd!,
@@ -1990,7 +1999,7 @@ export class Hub {
     // Agents on the host require the operator to install the repository's tools there.
     // Codex defaults to docker; Claude defaults to the host and is containerized only when configured.
     const runtime = this.opts.agents[agent]?.runtime;
-    const containerized = agent === "codex" ? runtime !== "host" : agent === "claude" && runtime === "docker";
+    const containerized = agent === "codex" ? runtime !== "host" : runtime === "docker";
     if (!containerized || !toolchain) return undefined;
     const activity = "Building the toolchain image (first time only)…";
     const prior = this.getTask(task.id);

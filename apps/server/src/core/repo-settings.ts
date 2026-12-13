@@ -1,3 +1,4 @@
+import { isCodingAgent } from "@agent-hub/shared";
 import { validateDiagnostics } from "./diagnostic-settings";
 import { validateRuleSettings } from "./rule-packs";
 import fs from "node:fs";
@@ -57,9 +58,9 @@ export function readRepoSettings(dataDir: string, repository: string): RepoSetti
           if (!object(defaults)) throw new Error(`${key}: agents.${role} must be an object`);
           if (Object.keys(defaults).some((name) => !["agent", "model", "effort"].includes(name))) throw new Error(`${key}: unknown agents.${role} setting`);
           // Gemini is chat-only, never a repository author or reviewer.
-          if (defaults.agent !== undefined && defaults.agent !== "codex" && defaults.agent !== "claude") throw new Error(`${key}: agents.${role}.agent must be codex or claude`);
+          if (defaults.agent !== undefined && !isCodingAgent(defaults.agent)) throw new Error(`${key}: agents.${role}.agent must be codex, claude or local`);
           if (defaults.effort !== undefined && !EFFORT_LEVELS.includes(defaults.effort as typeof EFFORT_LEVELS[number])) throw new Error(`${key}: agents.${role}.effort must be one of ${EFFORT_LEVELS.join(", ")}`);
-          if (defaults.model !== undefined && (typeof defaults.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(defaults.model))) throw new Error(`${key}: agents.${role}.model must be 1-128 letters, digits, dots, underscores or hyphens, starting with a letter or digit`);
+          if (defaults.model !== undefined && (typeof defaults.model !== "string" || !(defaults.agent === "local" ? /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/ : /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/).test(defaults.model))) throw new Error(`${key}: agents.${role}.model must be 1-128 letters, digits, dots, underscores or hyphens, starting with a letter or digit`);
         }
       }
       if (value.toolchain !== undefined) validateToolchain(value.toolchain);

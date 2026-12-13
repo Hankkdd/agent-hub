@@ -475,7 +475,7 @@ describe("repository settings validation and API", () => {
     configure({ agents: { reviewer: { agent: "unknown" } } });
     const invalid = await app.request(`/api/repo-settings?path=${encodeURIComponent(repo)}`, { headers: { authorization: "Bearer test-token" } });
     expect(invalid.status).toBe(400);
-    expect(await invalid.json()).toMatchObject({ error: expect.stringContaining("agents.reviewer.agent must be codex or claude") });
+    expect(await invalid.json()).toMatchObject({ error: expect.stringContaining("agents.reviewer.agent must be codex, claude or local") });
     configure({ agents });
     const task = await hub.createTask(input({ model: "chosen-author", effort: "low", reviewerModel: "chosen-reviewer", reviewerEffort: "high" }));
     await hub.settled(task.id);

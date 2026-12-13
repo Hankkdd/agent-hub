@@ -5,7 +5,7 @@ import { fetchVideoTranscript, type StepReporter, type Transcript } from "../../
 import { SYSTEM_APPEND, summaryPrompt } from "../prompts";
 import type { Outcome, WorkflowDeps } from "./types";
 
-const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local Claude" };
 export const URL_RE = /https?:\/\/\S+/;
 const TRANSCRIPT_POINTER = "The video's transcript is transcript.md in your working directory. Read it before answering.";
 

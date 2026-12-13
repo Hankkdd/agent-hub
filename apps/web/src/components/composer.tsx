@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
  */
 export function Composer(props: {
   room?: boolean;
+  textOnly?: boolean;
   initialText?: string;
   draft?: string;
   onDraft?: (value: string) => void;
@@ -49,6 +50,7 @@ export function Composer(props: {
 
   const add = async (files: File[]) => {
     if (!files.length) return;
+    if (props.textOnly) return setError(t("composer.textOnly"));
     const room = MAX_IMAGES_PER_MESSAGE - images.length;
     if (room <= 0) return setError(t("composer.imageLimit", { count: MAX_IMAGES_PER_MESSAGE }));
     setError(null);
@@ -75,17 +77,18 @@ export function Composer(props: {
   const canSend = (text.trim() || images.length > 0) && adding === 0;
   const send = async () => {
     if (!canSend) return;
-    const t = text.trim();
+    const message = text.trim();
+    if (props.textOnly && images.length) return setError(t("composer.textOnly"));
     const imgs = images;
     setError(null);
     setText("");
     setImages([]);
     try {
-      await props.onSend(t, imgs.map(({ mime, data }) => ({ mime, data })));
+      await props.onSend(message, imgs.map(({ mime, data }) => ({ mime, data })));
       imgs.forEach((i) => URL.revokeObjectURL(i.preview));
     } catch (err) {
       // give the draft back so nothing typed or attached is lost
-      setText(t);
+      setText(message);
       setImages(imgs);
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -150,7 +153,7 @@ export function Composer(props: {
               e.target.value = "";
             }}
           />
-          <Button size="icon" variant="ghost" onClick={() => fileInput.current?.click()} aria-label={t("composer.attachPictures")} title={t("composer.attachHint")}>
+          <Button disabled={props.textOnly} size="icon" variant="ghost" onClick={() => fileInput.current?.click()} aria-label={t("composer.attachPictures")} title={t("composer.attachHint")}>
             <Paperclip />
           </Button>
           <Textarea

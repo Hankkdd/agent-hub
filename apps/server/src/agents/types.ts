@@ -1,5 +1,5 @@
 import type { UsageObservation } from "@agent-hub/shared";
-import type { EffortLevel, ModelChoice, SideEffect, QuotaReading, HandoffMaterial } from "@agent-hub/shared";
+import type { EffortLevel, ModelChoice, SideEffect, QuotaReading, HandoffMaterial, SessionRole } from "@agent-hub/shared";
 
 /**
  * design.md §5.1. Everything above this layer is SDK-agnostic: a workflow sees only these events,
@@ -8,6 +8,8 @@ import type { EffortLevel, ModelChoice, SideEffect, QuotaReading, HandoffMateria
 export interface AgentAdapter {
   kind: string;
   readonly defaultModel?: string;
+  /** A local service has no subscription quota to poll or retry. */
+  readonly quotaMode?: "none";
   readonly usageProducer?: { source: string; version: string | null; runtimeVersion: string | null };
   /** Host adapters require repository toolchains to be installed on the host. */
   readonly runtime?: "docker" | "host";
@@ -18,6 +20,8 @@ export interface AgentAdapter {
 }
 
 export interface AgentRunInput {
+  /** Semantic role; local Claude uses a native schema for reviewer output. Other adapters retain their existing text contract. */
+  role?: SessionRole;
   outputSchema?: Record<string, unknown>;
   prompt: string;
   /** Bounded persisted dialogue for chat adapters that cannot resume a CLI session. */

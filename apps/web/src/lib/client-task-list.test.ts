@@ -242,3 +242,8 @@ it("retains invocation identities through duplicate SSE/reload and sends bounded
   expect(requests).toContain(`/api/tasks/${task.id}/usage`);
   expect(requests).toContain(`/api/tasks/${task.id}/usage/calls?after=2&limit=20`);
 });
+
+it("labels the configured local provider distinctly in task and usage views", async () => {
+  const { label } = await import("./client");
+  expect(label("local")).toContain("Claude Code");
+});

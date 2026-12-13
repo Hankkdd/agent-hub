@@ -15,7 +15,10 @@ export type { TaskListSummary } from "./task-list";
 export { PR_NOTE_ZH_TW } from "./pr-note.zh-TW";
 
 export type WorkflowId = "chat" | "plan" | "implement" | "review" | "video" | "custom" | "room";
-export type AgentKind = "claude" | "codex" | "gemini";
+export const CODING_AGENTS = ["claude", "codex", "local"] as const;
+export type CodingAgent = typeof CODING_AGENTS[number];
+export type AgentKind = CodingAgent | "gemini";
+export const isCodingAgent = (value: unknown): value is CodingAgent => typeof value === "string" && (CODING_AGENTS as readonly string[]).includes(value);
 export type SessionRole = "main" | "author" | "reviewer" | "explainer" | "writer";
 
 /** How hard the model thinks. Claude's `effort` and Codex's `modelReasoningEffort` both take these names. */
@@ -34,7 +37,7 @@ export interface ModelChoice {
 }
 
 // Gemini is chat-only and has no model selection; presence of its empty entry signals availability.
-export type ModelCatalog = Record<"claude" | "codex", ModelChoice[]> & { gemini?: ModelChoice[] };
+export type ModelCatalog = Record<"claude" | "codex", ModelChoice[]> & { gemini?: ModelChoice[]; local?: ModelChoice[] };
 
 // Gemini is direct chat only and is never a workflow or auxiliary default.
 // Codex writes and Claude reviews to balance coding throughput and Claude weekly quota.
@@ -274,7 +277,7 @@ export interface SwitchAgentInput { target: AgentKind; expectedSessionId: string
 export type WorkerOverrides = Pick<NewTaskInput, "issue" | "issueCompletion" | "agent" | "model" | "effort" | "reviewer" | "reviewerModel" | "reviewerEffort">;
 export interface ConfigureReviewerInput {
   expectedSessionId: string;
-  agent: "claude" | "codex";
+  agent: CodingAgent;
   model?: string;
   effort?: EffortLevel;
   reason: string;
@@ -573,7 +576,7 @@ export type TaskEventPayload =
   | { type: "review_checkpoint"; sha: string; requestsHash: string; round: number; progress?: ReviewProgressBasis }
   | ({ type: "review_no_progress" } & ReviewNoProgress)
   | { type: "review_resume" }
-  | { type: "reviewer_configured"; previousSessionId: string; agent: "claude" | "codex"; model: string | null; effort: EffortLevel | null; reason: string }
+  | { type: "reviewer_configured"; previousSessionId: string; agent: CodingAgent; model: string | null; effort: EffortLevel | null; reason: string }
   | { type: "pr_conflict"; revision: PrRevision; state: "conflicting" | "resolved" | "changed" }
   | { type: "pr_update_authorized"; task: string; action?: "abandon"; operationId?: string }
   | { type: "pr_update"; update: PrUpdate }
@@ -733,7 +736,7 @@ export interface ProviderQuota extends QuotaReading {
   manualRefreshAt: string;
 }
 // Gemini appears only when the isolated chat adapter is registered.
-export type QuotaResponse = Record<"claude" | "codex", ProviderQuota> & { gemini?: ProviderQuota };
+export type QuotaResponse = Record<"claude" | "codex", ProviderQuota> & { gemini?: ProviderQuota; local?: ProviderQuota };
 
 /** Estimates are advisory and never authorize a wider scope. */
 export interface ScopeEstimate { maxFiles?: number; maxChangedLines?: number }

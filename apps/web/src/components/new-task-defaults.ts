@@ -21,6 +21,6 @@ export function repositoryChoice(current: AgentChoice, edited: boolean, baseline
 }
 
 /** Gemini is chat-only and absent unless its adapter is connected. */
-export function taskAgents(workflow: WorkflowId, geminiAvailable: boolean): AgentKind[] {
-  return ["claude", "codex", ...(workflow === "chat" && geminiAvailable ? ["gemini" as const] : [])];
+export function taskAgents(workflow: WorkflowId, geminiAvailable: boolean, localAvailable = false): AgentKind[] {
+  return ["claude", "codex", ...(localAvailable && ["chat", "plan", "implement", "review"].includes(workflow) ? ["local" as const] : []), ...(workflow === "chat" && geminiAvailable ? ["gemini" as const] : [])];
 }
