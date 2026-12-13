@@ -532,7 +532,7 @@ class HttpClient implements HubClient {
 }
 
 export function label(agent: string | undefined): string {
-  return t(agent === "gemini" ? "agent.gemini" : agent === "codex" ? "agent.codex" : agent === "claude" ? "agent.claude" : "role.agent");
+  return t(agent === "local" ? "agent.local" : agent === "gemini" ? "agent.gemini" : agent === "codex" ? "agent.codex" : agent === "claude" ? "agent.claude" : "role.agent");
 }
 
 const http = new HttpClient();

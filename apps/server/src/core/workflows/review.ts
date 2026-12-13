@@ -10,7 +10,7 @@ import { reviewInputDiagnostics, type ReviewInputBasis } from "../invocations";
 import { reviewSourceTree } from "../../workspace/review-source";
 import { reviewContextHash, reviewMadeNoProgress } from "../review-progress";
 
-const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local Claude" };
 export const reviewRequestsHash = (requests: string[]) => createHash("sha256").update(JSON.stringify(requests)).digest("hex");
 export const DEFAULT_MAX_ROUNDS = 3;
 

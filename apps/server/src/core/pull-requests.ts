@@ -22,7 +22,7 @@ import { lastPrUpdate, sameRevision } from "./pr-update";
 import { HubError } from "./hub";
 import { fillConvention, parsePrDraft, readPrTemplate, validatePrBody, withTicketLink } from "./repo-settings";
 
-const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const AGENT_LABEL: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local Claude" };
 
 interface ValidatedPrConfirmation {
   briefing?: ChangeBriefing;

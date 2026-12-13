@@ -38,7 +38,8 @@ export class QuotaService {
     const [claude, codex] = await Promise.all([this.provider("claude", force), this.provider("codex", force)]);
     // Unlike the two general-purpose agents, Gemini exists only with an available chat adapter.
     const gemini = this.agents.gemini ? await this.provider("gemini", force) : undefined;
-    return { claude, codex, ...(gemini ? { gemini } : {}) };
+    const local = this.agents.local ? await this.provider("local", force) : undefined;
+    return { claude, codex, ...(gemini ? { gemini } : {}), ...(local ? { local } : {}) };
   }
   async refreshClaude() {
     const entry = this.entries.get("claude");
@@ -70,7 +71,7 @@ export class QuotaService {
       try { reading = await this.agents[provider]?.queryQuota(current.ac!.signal) ?? { status: "unavailable", windows: [] }; }
       catch { reading = { status: "error", windows: [] }; }
       const completed = this.now();
-      if (reading.status === "ok" || reading.status === "unknown") {
+      if (this.agents[provider]?.quotaMode === "none" || reading.status === "ok" || reading.status === "unknown") {
         current.reading = reading;
         current.updatedAt = completed;
         current.failures = 0;

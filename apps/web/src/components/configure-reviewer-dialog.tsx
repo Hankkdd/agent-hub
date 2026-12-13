@@ -1,3 +1,4 @@
+import { CODING_AGENTS, type CodingAgent } from "@agent-hub/shared";
 import { useState } from "react";
 import { activeReviewerSession, type ModelCatalog, type Task, type TaskEvent } from "@agent-hub/shared";
 import { client } from "@/lib/client";
@@ -32,7 +33,7 @@ export function ConfigureReviewerDialog({ task, events }: { task: Task; events: 
     <Dialog open={open} onOpenChange={value => { if (!pending) setOpen(value); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{t("reviewer.configure")}</DialogTitle><DialogDescription>{t("reviewer.description")}</DialogDescription></DialogHeader>
-        <AgentRow requireExplicitModelForEffort label={t("role.reviewerValue")} value={choice} models={models?.[choice.agent]} agents={(["codex", "claude"] as const).filter(a => models?.[a] !== undefined)} onChange={setChoice} />
+        <AgentRow requireExplicitModelForEffort label={t("role.reviewerValue")} value={choice} models={models?.[choice.agent]} agents={CODING_AGENTS.filter(a => models?.[a] !== undefined)} onChange={setChoice} />
         <Label htmlFor="reviewer-reason">{t("reviewer.reason")}</Label>
         <Input id="reviewer-reason" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={resume} onChange={e => setResume(e.target.checked)} />{t("reviewer.resume")}</label>
@@ -41,7 +42,7 @@ export function ConfigureReviewerDialog({ task, events }: { task: Task; events: 
         <DialogFooter><Button disabled={pending || incompatible || expected !== reviewer.id || !reason.trim() || !models} onClick={() => {
           const model = models?.[choice.agent]?.find(m => m.id === (choice.model || "default"));
           setPending(true); setError(undefined);
-          void client.configureReviewer(task.id, { expectedSessionId: reviewer.id, agent: choice.agent as "claude" | "codex",
+          void client.configureReviewer(task.id, { expectedSessionId: reviewer.id, agent: choice.agent as CodingAgent,
             model: choice.model, effort: choice.model.trim() && model?.effortLevels?.length ? choice.effort : undefined, reason, resume })
             .then(() => setOpen(false), e => setError(String(e))).finally(() => setPending(false));
         }}>{pending ? t("reviewer.saving") : t("reviewer.confirm")}</Button></DialogFooter>

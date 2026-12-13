@@ -109,6 +109,21 @@ type AgentEvent =
   | { type: "error"; message: string };
 ```
 
+### Local Claude provider
+
+The optional `local` coding agent uses Claude Code through the existing adapter interface and a
+self-hosted Messages endpoint. It is registered only after explicit operator configuration. Its own
+endpoint-scoped home persists native sessions; cloud homes and logins are never imported. Every turn
+replaces MCP configuration and uses an independently removable container with Git metadata protected.
+A process-local cancellable slot queue defaults to one execution. Hub task/session events remain the
+authority after restart; queue state is disposable, and interrupted work is never automatically replayed.
+
+The adapter receives the semantic session role. Local reviewers return native typed data, rendered as
+the existing review text protocol; other adapters keep their existing reviewer contract. Local chat
+schemas use the same `outputSchema` interface as cloud Claude/Codex. Local usage is retained under a
+separate producer with unknown scope/cache semantics and unknown cost, so no additive savings are
+inferred. See [local setup and limits](runbook/local-claude.md). Local Codex is deferred.
+
 ### 5.2 Workflow 介面
 
 ```ts
@@ -152,7 +167,7 @@ Workflow overview:
 | `review` | 一個 agent 實作、另一個 agent 審，來回修正 | Step 4 |
 | `custom` | 自己組合流程 | Step 5 之後 |
 
-Chat tasks on Codex or Claude accept an optional `outputSchema` JSON object (up to 32 KB) for a structured final answer. The Hub snapshots it in task options at creation and uses it for every main-session turn, including follow-ups and resume after restart; auxiliary calls do not receive it. Raw reply text remains in the transcript, and `turn_result.output` stores the structured result. Other workflows and Gemini do not support this option.
+Chat tasks on Codex, Claude or the configured local Claude provider accept an optional `outputSchema` JSON object (up to 32 KB) for a structured final answer. The Hub snapshots it in task options at creation and uses it for every main-session turn, including follow-ups and resume after restart; auxiliary calls do not receive it. Raw reply text remains in the transcript, and `turn_result.output` stores the structured result. Other workflows and Gemini do not support this option.
 
 ## 6. 資料模型（SQLite + Drizzle）
 

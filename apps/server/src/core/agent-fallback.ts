@@ -23,11 +23,13 @@ export function configuredAgents(agents: Partial<Record<AgentKind, unknown>>): A
 }
 
 export function otherAgent(agent: AgentKind): AgentKind {
+  if (agent === "local") throw new Error("Automatic local-provider fallback is unavailable");
   if (agent === "gemini") throw new Error("Gemini supports chat only; quota fallback is unavailable");
   return agent === "claude" ? "codex" : "claude";
 }
 
 export function chooseAgent(primary: AgentKind, available: AgentKind[], quotas: QuotaResponse | undefined, now: number): AgentChoice {
+  if (primary === "local") return { agent: primary };
   if (primary === "gemini") throw new Error("Gemini supports chat only; auxiliary generation is unavailable");
   const limit = exhausted(quotas?.[primary], now);
   const other = otherAgent(primary);
@@ -62,6 +64,7 @@ export async function withAgentFallback<T>(
     if (signal.aborted) throw new Error("Generation interrupted");
     try { return { value: await run(choice), ...choice }; }
     catch (err) {
+      if (choice.agent === "local") throw err;
       const message = err instanceof Error ? err.message : String(err);
       const parsed = classifyAgentError(message);
       if (signal.aborted || (err instanceof Error && ["AbortError", "TimeoutError"].includes(err.name)) || /\b(?:timed out|timeout|interrupted|aborted)\b/i.test(message) || parsed.kind !== "usage_limit") throw err;

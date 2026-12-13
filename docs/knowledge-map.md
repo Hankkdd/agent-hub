@@ -173,6 +173,19 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Boundary:** isolated synthetic repositories, explicit model opt-in, no production AgentAdapter,
   default changes, autonomous delegation, cloud fallback or proven token savings.
 
+## Local Claude provider
+
+- **Read when:** enabling self-hosted inference or changing the local adapter, sessions, permissions or UI availability.
+- **Documents:** [local Claude setup and limits](runbook/local-claude.md), [configuration](configuration.md#local-claude-code-inference).
+- **Code:** [adapter](../apps/server/src/agents/local-claude.ts), [settings](../apps/server/src/agents/local-config.ts),
+  [Docker lifecycle](../apps/server/src/agents/local-claude-docker.ts), [reviewer schema](../apps/server/src/agents/local-claude-output.ts),
+  [registration](../apps/server/src/main.ts), [Hub dispatch](../apps/server/src/core/hub.ts).
+- **Tests:** [adapter](../apps/server/test/local-claude.test.ts), [settings and mounts](../apps/server/test/local-config.test.ts),
+  [lifecycle](../apps/server/test/local-claude-docker.test.ts), [workflows](../apps/server/test/local-workflows.test.ts),
+  [UI](../apps/web/src/components/local-agent.test.tsx).
+- **Boundary:** explicitly enabled, isolated persistent local sessions, current-turn MCP grants, no implicit provider fallback;
+  reported local counters have unknown accounting semantics. Local Codex and cross-provider handoff remain separate work.
+
 ## Usage tracking and quota
 
 - **Read when:** inspecting token evidence, resumed-call baselines, account allowance or quota pauses.

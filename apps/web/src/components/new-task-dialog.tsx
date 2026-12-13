@@ -276,7 +276,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
 
           <AgentRow
             label={workflow === "review" ? t("role.author") : t("role.agent")}
-            agents={taskAgents(workflow, catalog?.gemini !== undefined)}
+            agents={taskAgents(workflow, catalog?.gemini !== undefined, catalog?.local !== undefined)}
             value={main}
             models={catalog?.[main.agent]}
             onChange={(v) => {
@@ -286,7 +286,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
           />
           {workflow === "review" && (
             <>
-              <AgentRow label={t("role.reviewer")} value={reviewer} models={catalog?.[reviewer.agent]} onChange={(v) => { setReviewerEdited(true); setReviewer(v); }} />
+              <AgentRow agents={taskAgents("review", false, catalog?.local !== undefined)} label={t("role.reviewer")} value={reviewer} models={catalog?.[reviewer.agent]} onChange={(v) => { setReviewerEdited(true); setReviewer(v); }} />
               <div className="grid grid-cols-[6rem_1fr] gap-3">
                 <Field label={t("newTask.maxRounds")}>
                   <Input type="number" min={1} max={10} value={maxRounds} onChange={(e) => setMaxRounds(e.target.value)} />
@@ -313,6 +313,7 @@ export function NewTaskDialog(props: { onGoogle?: () => void; open: boolean; onO
             <Field label={t("scope.maxFiles")}><Input type="number" min={1} step={1} value={estimateFiles} aria-invalid={!estimateValid} onChange={(e) => setEstimateFiles(e.target.value)} /></Field>
             <Field label={t("scope.maxLines")}><Input type="number" min={1} step={1} value={estimateLines} aria-invalid={!estimateValid} onChange={(e) => setEstimateLines(e.target.value)} /></Field>
           </div>}
+          {main.agent === "local" && <p className="text-xs text-muted-foreground">{t("newTask.localHint")}</p>}
           {main.agent === "gemini" && <p className="text-xs text-muted-foreground">{t("newTask.geminiHint")}</p>}
           {!isVideo && main.agent !== "gemini" && (
             <Field label={needsRepo ? t("newTask.repository") : t("newTask.directory")}>
@@ -391,7 +392,7 @@ export function AgentRow({ label, value, models, onChange, agents = taskAgents("
   const chosen = value.model ? listed.find((m) => m.id === value.model) : builtinDefault;
   const levels = chosen ? chosen.effortLevels : [...EFFORT_LEVELS];
   const defaultEffort = requireExplicitModelForEffort && !value.model.trim();
-  const noEffort = defaultEffort || (requireExplicitModelForEffort && !chosen) || (!!chosen && !chosen.effortLevels?.length);
+  const noEffort = value.agent === "local" || defaultEffort || (requireExplicitModelForEffort && !chosen) || (!!chosen && !chosen.effortLevels?.length);
 
   const pickModel = (id: string) => {
     const model = id === DEFAULT_MODEL ? "" : id;
@@ -476,5 +477,5 @@ function Field({ label, children, className }: { label: string; children: React.
 /** A model that takes no effort setting (e.g. Haiku) gets none rather than one it would reject. */
 function effortFor(c: AgentChoice, catalog: ModelCatalog | null): EffortLevel | undefined {
   const m = c.model ? catalog?.[c.agent]?.find((x) => x.id === c.model) : undefined;
-  return c.agent === "gemini" || m && !m.effortLevels?.length ? undefined : c.effort;
+  return c.agent === "local" || c.agent === "gemini" || m && !m.effortLevels?.length ? undefined : c.effort;
 }

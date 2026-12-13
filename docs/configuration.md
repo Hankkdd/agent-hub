@@ -105,6 +105,14 @@ via npx (network access is needed on the first run); normal builds use the exist
 The manifest and icon background use `#0a0a0a`, matching the dark `--background: oklch(0.145 0 0)`
 token in `apps/web/src/index.css`.
 
+## Local Claude Code inference
+
+When explicitly configured, **Local · Claude Code** is available for text chat, planning,
+implementation and review, including local-author/cloud-reviewer tasks. It runs in Docker with its
+own persistent session storage, native structured reviewer output, and a default concurrency of one.
+See [setup, limits and validation](runbook/local-claude.md). A local inference service supplies the
+model; this option does not require a Claude subscription login. Local Codex is deferred.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -113,6 +121,15 @@ token in `apps/web/src/index.css`.
 | `AGENT_HUB_PORT` | `8787` | API server port |
 | `AGENT_HUB_DATA` | `data` | SQLite db, token, scratch directories |
 | `AGENT_HUB_REFERENCE_DIRS` | unset | Colon-separated absolute directories that planning agents can read as reference repositories; mounted read-only for Codex and added as readable directories for Claude. Missing directories are skipped with a log line. Other workflows never receive them |
+| `AGENT_HUB_LOCAL_ENABLED` | unset | `1` registers the experimental local Claude provider; otherwise it is absent |
+| `AGENT_HUB_LOCAL_BASE_URL` | required when enabled | Container-reachable service root or `/v1` base supporting Anthropic Messages, tools and native structured output |
+| `AGENT_HUB_LOCAL_MODEL` | first configured model | Default served model ID; required unless `AGENT_HUB_LOCAL_MODELS` provides a catalogue |
+| `AGENT_HUB_LOCAL_MODELS` | `AGENT_HUB_LOCAL_MODEL` | Comma-separated model allowlist; the UI lists only these configured IDs |
+| `AGENT_HUB_LOCAL_API_KEY` | unset | Local endpoint bearer credential; no subscription login or cloud fallback |
+| `AGENT_HUB_LOCAL_CONCURRENCY` | `1` | Concurrent local native executions in this Hub process, 1–4; queued turns are cancellable |
+| `AGENT_HUB_LOCAL_TIMEOUT_MS` | `600000` | Local execution timeout after acquiring a slot, 1000–3600000 ms |
+| `AGENT_HUB_LOCAL_CONTEXT` | `32768` | Context window assumed by the native CLI; match the inference server's enforced limit |
+| `AGENT_HUB_LOCAL_OUTPUT` | `4096` | Native output-token cap, 128–32768; must be smaller than the context window |
 | `AGENT_HUB_MAX_CONCURRENT` | `4` | Turns running at once across all tasks; more wait for a slot |
 | `AGENT_HUB_CLAUDE_MODEL` | Claude Code's default | e.g. `haiku`, `sonnet`, `opus` |
 | `AGENT_HUB_CLAUDE_PERMISSION` | `auto` | A classifier allows or denies each tool call and asks you in the web UI (Allow / Deny) only when it cannot decide. `bypassPermissions` runs everything unasked; `default` asks about anything that is not read-only |

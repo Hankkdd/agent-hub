@@ -1,3 +1,4 @@
+import { CODING_AGENTS } from "@agent-hub/shared";
 import type { Diagnostics } from "../core/diagnostics";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -382,8 +383,8 @@ export class ToolServer {
       server.registerTool("start_task", {
         description: "Start implement + review from an unstarted proposal in this plan. Ask the user after proposing; call only when their later reply clearly agrees. If they request changes, propose again.",
         inputSchema: { proposal: z.string().optional().describe("Proposal event id; omitted selects the latest unstarted proposal"),
-          agent: z.enum(["claude", "codex"]).optional(), model: z.string().max(200).optional(), effort: z.enum(EFFORT_LEVELS).optional(),
-          reviewer: z.enum(["claude", "codex"]).optional(), reviewerModel: z.string().max(200).optional(), reviewerEffort: z.enum(EFFORT_LEVELS).optional(),
+          agent: z.enum(CODING_AGENTS).optional(), model: z.string().max(200).optional(), effort: z.enum(EFFORT_LEVELS).optional(),
+          reviewer: z.enum(CODING_AGENTS).optional(), reviewerModel: z.string().max(200).optional(), reviewerEffort: z.enum(EFFORT_LEVELS).optional(),
           issue: z.number().int().positive().nullable().optional().describe("Omitted inherits the saved proposal, number selects another repository issue, null detaches only the worker"),
           issueCompletion: z.enum(["partial", "complete"]).optional().describe("Omitted inherits the proposal mode; a new issue defaults to partial (Refs)") },
       }, async ({ proposal, ...overrides }) => {
@@ -399,7 +400,7 @@ export class ToolServer {
       }, ({ task }) => documentResult(async () => JSON.stringify(await planning.workerRuntime!(task))));
       if (planning.configureReviewer) server.registerTool("configure_reviewer", {
         description: "Change the reviewer of an idle or quota-paused worker started by this plan. Requires a fresh user reply after its latest report/ask. Read worker_runtime first. A new isolated reviewer session retains all previous evidence. resume=true continues a pending review when its source and requirements still match; otherwise implementation runs again. Never changes global defaults or publishes work.",
-        inputSchema: { task: z.string().min(1), expectedSessionId: z.string().min(1), agent: z.enum(["claude", "codex"]),
+        inputSchema: { task: z.string().min(1), expectedSessionId: z.string().min(1), agent: z.enum(CODING_AGENTS),
           model: z.string().max(200).optional(), effort: z.enum(EFFORT_LEVELS).optional(), reason: z.string().trim().min(1).max(1000), resume: z.boolean().optional() },
       }, async ({ task, ...input }) => {
         try {
