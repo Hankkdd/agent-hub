@@ -56,16 +56,22 @@ export async function workspaceFiles(root: string): Promise<Record<string, strin
 export function changedFiles(before: Record<string, string>, after: Record<string, string>): string[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(name => before[name] !== after[name]).sort();
 }
-export function validateAnswer(id: string, answer: string): boolean {
+export type AnswerFailure = "ANSWER_FORMAT_INVALID" | "ANSWER_CONTENT_INVALID";
+/** Keep the strict acceptance rubric; explain format failures without publishing worker text. */
+export function answerFailure(id: string, answer: string): AnswerFailure | null {
   if (id === "diagnosis") {
-    try {
-      const value = JSON.parse(answer);
-      return value.rootCause === "port_mismatch" && Array.isArray(value.evidence) &&
-        ["evidence/proxy.json", "evidence/app.log"].every(name => value.evidence.includes(name));
-    } catch { return false; }
+    let value;
+    try { value = JSON.parse(answer); } catch { return "ANSWER_FORMAT_INVALID"; }
+    return value && value.rootCause === "port_mismatch" && Array.isArray(value.evidence) &&
+      ["evidence/proxy.json", "evidence/app.log"].every(name => value.evidence.includes(name)) ? null : "ANSWER_CONTENT_INVALID";
   }
-  return id === "review" && /^VERDICT:\s*CHANGES_REQUESTED\s*$/m.test(answer) && /FINDINGS:/.test(answer) &&
-    /src\/lookup\.mjs/.test(answer) && /off.by.one|out.of.range|bound|length|<=/.test(answer);
+  if (id !== "review") return "ANSWER_CONTENT_INVALID";
+  if (!/^VERDICT:\s*(?:CHANGES_REQUESTED|APPROVED)\s*$/m.test(answer) || !/FINDINGS:/.test(answer)) return "ANSWER_FORMAT_INVALID";
+  return /^VERDICT:\s*CHANGES_REQUESTED\s*$/m.test(answer) && /src\/lookup\.mjs/.test(answer) &&
+    /off.by.one|out.of.range|bound|length|<=/.test(answer) ? null : "ANSWER_CONTENT_INVALID";
+}
+export function validateAnswer(id: string, answer: string): boolean {
+  return answerFailure(id, answer) === null;
 }
 
 // Runs in a NEW network-disabled container, with no provider key or session home.
