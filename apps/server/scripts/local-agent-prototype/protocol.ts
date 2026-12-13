@@ -1,3 +1,4 @@
+import { decodeTextAnswer, renderStructuredAnswer, type AnswerFormat } from "./answers";
 import { LocalPrototypeError, type Harness } from "./config";
 export interface Tokens { input: number | null; output: number | null; cachedInput: number | null; reasoningOutput: number | null }
 export interface Observation { scope: "step" | "turn_unverified" | "run_unverified"; counters: Tokens }
@@ -9,9 +10,9 @@ const record = (x: unknown): Record<string, unknown> => {
 const count = (x: unknown): number | null => Number.isSafeInteger(x) && (x as number) >= 0 ? x as number : null;
 
 /** Keep producer observations separate; these counters do not establish additive call accounting. */
-export function parseProtocol(harness: Harness, stdout: string, expectedModel?: string): Telemetry {
+export function parseProtocol(harness: Harness, stdout: string, expectedModel?: string, format?: AnswerFormat): Telemetry {
   if (Buffer.byteLength(stdout) > 2 * 1024 * 1024) throw new LocalPrototypeError("OUTPUT_LIMIT");
-  if (harness === "claude") return parseClaude(stdout, expectedModel);
+  if (harness === "claude") return parseClaude(stdout, expectedModel, format);
   const result: Telemetry = { answer: "", turns: 0, tools: 0, toolErrors: 0, diagnosticItems: 0, observations: [] };
   const seen = new Map<string, string>();
   let terminal = false, session: string | undefined;
@@ -67,10 +68,15 @@ export function parseProtocol(harness: Harness, stdout: string, expectedModel?: 
     }
   }
   if (!session || !terminal || result.turns === 0) throw new LocalPrototypeError("INCOMPLETE_RESULT");
+  if (format) {
+    const rendered = decodeTextAnswer(format, result.answer);
+    if (rendered === null) throw new LocalPrototypeError("INVALID_STRUCTURED_OUTPUT");
+    result.answer = rendered;
+  }
   return result;
 }
 
-function parseClaude(stdout: string, expectedModel?: string): Telemetry {
+function parseClaude(stdout: string, expectedModel?: string, format?: AnswerFormat): Telemetry {
   const result: Telemetry = { answer: "", turns: 0, tools: 0, toolErrors: 0, diagnosticItems: 0, observations: [] };
   const tools = new Map<string, string>(), completed = new Set<string>(), frames = new Set<string>();
   let session: string | undefined, terminal = false;
@@ -129,7 +135,12 @@ function parseClaude(stdout: string, expectedModel?: string): Telemetry {
       const turns = count(event.num_turns);
       if (!turns) throw new LocalPrototypeError("MALFORMED_PROTOCOL");
       const usage = record(event.usage ?? {});
-      result.answer = typeof event.result === "string" ? event.result : "";
+      if (format) {
+        if (event.structured_output === undefined) throw new LocalPrototypeError("STRUCTURED_OUTPUT_REQUIRED");
+        const rendered = renderStructuredAnswer(format, event.structured_output);
+        if (rendered === null) throw new LocalPrototypeError("INVALID_STRUCTURED_OUTPUT");
+        result.answer = rendered;
+      } else result.answer = typeof event.result === "string" ? event.result : "";
       result.turns = turns; result.tools = tools.size;
       result.observations.push({ scope: "run_unverified", counters: { input: count(usage.input_tokens), output: count(usage.output_tokens),
         cachedInput: count(usage.cache_read_input_tokens), reasoningOutput: null } });

@@ -1,3 +1,4 @@
+import { answerFormat, answerSchema, type AnswerFormat } from "./answers";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -53,11 +54,11 @@ export async function prepare(root: string, fixture: Fixture, config: Config, co
   await git(command, repo, ["add", "."]);
   await git(command, repo, ["commit", "-m", "Seed synthetic fixture"]);
   await git(command, repo, ["worktree", "add", "-b", "worker", workspace]);
-  await writeHarness(root, config, fixture.readOnly);
+  await writeHarness(root, config, fixture.readOnly, undefined, config.harness === "opencode" ? undefined : answerFormat(fixture.id));
   await fs.writeFile(path.join(root, "verify.mjs"), VERIFIER, { mode: 0o600 });
 }
-async function writeHarness(root: string, config: Config, readOnly: boolean, mcp?: { url: string; token: string }): Promise<void> {
-  const settings = harnessConfig(config, readOnly, mcp), home = path.join(root, "home");
+async function writeHarness(root: string, config: Config, readOnly: boolean, mcp?: { url: string; token: string }, format?: AnswerFormat): Promise<void> {
+  const settings = harnessConfig(config, readOnly, mcp, format), home = path.join(root, "home");
   await fs.writeFile(path.join(home, settings.file), settings.content, { mode: 0o600 });
   for (const [file, content] of Object.entries(settings.files ?? {})) await fs.writeFile(path.join(home, file), content, { mode: 0o600 });
   const env = Object.fromEntries(settings.env.map(value => { const i = value.indexOf("="); return [value.slice(0, i), value.slice(i + 1)]; }));
@@ -70,6 +71,7 @@ async function writeHarness(root: string, config: Config, readOnly: boolean, mcp
 const BOOTSTRAP = `const fs=require('node:fs');const {spawnSync}=require('node:child_process');const x=JSON.parse(fs.readFileSync('/home/prototype/launch.json','utf8'));for(const k of Object.keys(process.env)){if(/^(ANTHROPIC_|CLAUDE_|OPENAI_|CODEX_|OPENCODE_|LOCAL_PROTOTYPE_|OTEL_)/.test(k))delete process.env[k];}Object.assign(process.env,x.env);const r=spawnSync(x.command[0],x.command.slice(1),{stdio:'inherit',env:process.env});process.exit(r.status??1);`;
 export interface Report {
   version: 1; evidence: "live"; apiProtocol: ReturnType<typeof apiProtocol>; harness: Config["harness"]; harnessVersion: string; imageDigest: string;
+  answerTransport: "text" | "claude_structured_output" | "codex_text_adapter"; answerSchemaHash: string | null;
   modelHash: string; context: number; output: number; fixture: string; fixtureHash: string;
   outcome: "passed" | "failed" | "blocked" | "cancelled"; failure: string | null;
   durationMs: number; turns: number | null; tools: number | null; toolErrors: number | null; diagnosticItems: number | null;
@@ -80,7 +82,11 @@ export interface Report {
 }
 export async function runFixture(config: Config, fixture: Fixture, root: string, signal: AbortSignal, command: Command = run): Promise<Report> {
   const started = Date.now();
+  // OpenCode's native schema contract has not been evaluated; it retains strict text grading.
+  const format = config.harness === "opencode" ? undefined : answerFormat(fixture.id);
   const report: Report = { version: 1, evidence: "live", apiProtocol: apiProtocol(config.harness), harness: config.harness, harnessVersion: VERSIONS[config.harness],
+    answerTransport: format ? config.harness === "claude" ? "claude_structured_output" : "codex_text_adapter" : "text",
+    answerSchemaHash: format ? digest(JSON.stringify(answerSchema(format))) : null,
     imageDigest: config.image.slice(config.image.indexOf("sha256:")), modelHash: digest(config.model), context: config.context, output: config.output,
     fixture: fixture.id, fixtureHash: fixtureIdentity(fixture), outcome: "blocked", failure: null, durationMs: 0,
     turns: null, tools: null, toolErrors: null, diagnosticItems: null, observations: [], accounting: "unverified_observations_not_totals", costUsd: null,
@@ -90,7 +96,7 @@ export async function runFixture(config: Config, fixture: Fixture, root: string,
     await prepare(root, fixture, config, command);
     if (fixture.id === "diagnosis") {
       mcp = await syntheticMcp(path.join(root, "work"));
-      await writeHarness(root, config, fixture.readOnly, mcp);
+      await writeHarness(root, config, fixture.readOnly, mcp, format);
     }
     const workspace = path.join(root, "work"), before = await workspaceFiles(workspace);
     const name = `hub-local-prototype-${randomUUID()}`;
@@ -105,10 +111,10 @@ export async function runFixture(config: Config, fixture: Fixture, root: string,
       report.outcome = result.failure === "cancelled" ? "cancelled" : "failed";
       report.failure = result.failure?.toUpperCase() ?? "HARNESS_FAILED";
       // A failed process can still have useful bounded numeric observations, but never success.
-      try { const parsed = parseProtocol(config.harness, result.stdout, config.model); Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, diagnosticItems: parsed.diagnosticItems, observations: parsed.observations }); } catch { /* Partial output remains unverified. */ }
+      try { const parsed = parseProtocol(config.harness, result.stdout, config.model, format); Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, diagnosticItems: parsed.diagnosticItems, observations: parsed.observations }); } catch { /* Partial output remains unverified. */ }
       return report;
     }
-    const parsed = parseProtocol(config.harness, result.stdout, config.model);
+    const parsed = parseProtocol(config.harness, result.stdout, config.model, format);
     Object.assign(report, { turns: parsed.turns, tools: parsed.tools, toolErrors: parsed.toolErrors, diagnosticItems: parsed.diagnosticItems, observations: parsed.observations });
     const changed = changedFiles(before, await workspaceFiles(workspace));
     report.changedFiles = changed.length;

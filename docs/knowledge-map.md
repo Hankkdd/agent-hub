@@ -166,13 +166,16 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Documents:** [prototype runbook](runbook/local-agent-prototype.md), including version pins,
   explicit live budget, [Claude/Codex Qwen comparison](runbook/local-agent-prototype.md#compare-claude-code-and-codex-on-qwen),
   [local smoke-run findings](runbook/local-agent-prototype.md#local-qwen-smoke-run-2026-12-13),
+  [format follow-up](runbook/local-agent-prototype.md#format-follow-up-2026-12-13),
   containment checks, measurement limits and the go/no-go rubric.
 - **Code:** [CLI](../apps/server/scripts/local-agent-prototype.ts),
   [runner](../apps/server/scripts/local-agent-prototype/runner.ts),
   [protocols](../apps/server/scripts/local-agent-prototype/protocol.ts),
+  [native answer schemas and rendering](../apps/server/scripts/local-agent-prototype/answers.ts),
   [fixtures and verifier](../apps/server/scripts/local-agent-prototype/fixtures.ts).
 - **Tests:** [offline scripted regressions](../apps/server/test/local-agent-prototype.test.ts),
-  [Claude/Codex Qwen compatibility](../apps/server/test/local-agent-claude.test.ts).
+  [Claude/Codex Qwen compatibility](../apps/server/test/local-agent-claude.test.ts),
+  [structured answer regressions](../apps/server/test/local-agent-answers.test.ts).
 - **Boundary:** isolated synthetic repositories, explicit model opt-in, no production AgentAdapter,
   default changes, autonomous delegation, cloud fallback or proven token savings.
 

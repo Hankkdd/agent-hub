@@ -1,3 +1,4 @@
+import { answerSchema, type AnswerFormat } from "./answers";
 export class LocalPrototypeError extends Error {
   constructor(readonly code: string) { super(code); }
 }
@@ -37,7 +38,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   if (output >= context) throw new LocalPrototypeError("INVALID_LIMIT");
   return { harness, image, baseUrl, model, context, output, apiKey,
     timeoutMs: integer("AGENT_HUB_LOCAL_TIMEOUT_MS", 120000, 1000, 600000),
-    maxRuns: integer("AGENT_HUB_LOCAL_MAX_RUNS", 5, 1, 20) };
+    maxRuns: integer("AGENT_HUB_LOCAL_MAX_RUNS", 5, 1, 50) };
 }
 
 export function apiProtocol(harness: Harness): "anthropic_messages" | "openai_responses" | "openai_chat_completions" {
@@ -57,10 +58,18 @@ export function verifyVersion(harness: Harness, stdout: string): void {
   if (value !== expected && value !== (harness === "claude" ? `${expected} (Claude Code)` : harness === "codex" ? `codex-cli ${expected}` : expected))
     throw new LocalPrototypeError("VERSION_MISMATCH");
 }
+// Put the output contract above task text so native presentation defaults do not add Markdown.
+export const OUTPUT_FORMAT_INSTRUCTIONS = [
+  "When a native output schema is configured, use that schema for the final answer instead of prose. Otherwise follow the task's final-answer format exactly; formatting requirements override conversational presentation defaults.",
+  "When the task requests only JSON, your entire final answer must be one bare JSON value. Do not add Markdown fences, explanations, headings, or introductory or trailing text.",
+  "When the task requests VERDICT and FINDINGS, write plain lines beginning with VERDICT: and FINDINGS:. Never bold, backtick, or fence these markers. Keep the verdict alone on its line and put explanations under FINDINGS:.",
+].join(" ");
+const PROTOTYPE_INSTRUCTIONS = "Complete the synthetic coding fixture using the available tools. Work only in the current directory. Never commit, push, use the network, or delegate to other agents. " + OUTPUT_FORMAT_INSTRUCTIONS;
 export interface HarnessSettings { file: string; content: string; command: string[]; env: string[]; files?: Record<string, string> }
 /** Fresh isolated homes and an explicit provider prevent cloud-login fallback. */
-export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: string }): HarnessSettings {
+export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: string }, format?: AnswerFormat): HarnessSettings {
   const baseUrl = apiBase(config);
+  const schema = format ? JSON.stringify(answerSchema(format)) : undefined;
   if (config.harness === "claude") {
     const tools = readOnly ? ["Read", "Glob", "Grep"] : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"];
     const settingsEnv = { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_MODEL: config.model,
@@ -73,10 +82,11 @@ export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: st
       command: ["claude", "--print", "--output-format", "stream-json", "--verbose", "--model", config.model,
         "--setting-sources", "", "--settings", "/home/prototype/settings.json", "--strict-mcp-config",
         "--mcp-config", "/home/prototype/prototype-mcp.json", "--disable-slash-commands", "--no-session-persistence",
+        ...(schema ? ["--json-schema", schema] : []),
         "--max-turns", "16", "--permission-mode", "dontAsk", "--tools", tools.join(","),
-        "--allowedTools", [...tools, ...(mcp ? ["mcp__agenthub__list_findings"] : [])].join(","),
+        "--allowedTools", [...tools, ...(schema ? ["StructuredOutput"] : []), ...(mcp ? ["mcp__agenthub__list_findings"] : [])].join(","),
         "--disallowedTools", "mcp__agenthub__record_finding",
-        "--system-prompt", "Complete the synthetic coding fixture using the available tools. Work only in the current directory. Never commit, push, use the network, or delegate to other agents."],
+        "--system-prompt", PROTOTYPE_INSTRUCTIONS],
       env: ["CLAUDE_CONFIG_DIR=/home/prototype/.claude", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
         "DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_NON_ESSENTIAL_MODEL_CALLS=1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_SIMPLE=1", "ANTHROPIC_API_KEY=", "OTEL_SDK_DISABLED=true",
@@ -86,6 +96,7 @@ export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: st
     const q = JSON.stringify;
     return { file: "config.toml", content: [
       `model = ${q(config.model)}`, 'model_provider = "local_prototype"',
+      `developer_instructions = ${q(PROTOTYPE_INSTRUCTIONS)}`,
       'approval_policy = "never"', 'sandbox_mode = "danger-full-access"', 'web_search = "disabled"',
       '[features]', 'multi_agent = false', 'goals = false',
       '[model_providers.local_prototype]', 'name = "Local prototype"',
@@ -94,6 +105,8 @@ export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: st
       'request_max_retries = 0', 'stream_max_retries = 0',
       `stream_idle_timeout_ms = ${config.timeoutMs}`, '',
       ...(mcp ? ['[mcp_servers.agenthub]', `url = ${q(mcp.url)}`, 'bearer_token_env_var = "LOCAL_PROTOTYPE_MCP_TOKEN"', 'enabled_tools = ["list_findings"]'] : []),
+    // This local Responses/schema combination skipped tools in live checks. Preserve the tool loop
+    // and decode a bounded final text envelope instead of forcing schema decoding on every request.
     ].join("\n"), command: ["codex", "exec", "--json", "--skip-git-repo-check", "-"],
     env: ["CODEX_HOME=/home/prototype", "OTEL_SDK_DISABLED=true"] };
   }
@@ -107,7 +120,7 @@ export function harnessConfig(config: Config, readOnly: boolean, mcp?: { url: st
     ...(mcp ? { mcp: { agenthub: { type: "remote", url: mcp.url, headers: { Authorization: "Bearer {env:LOCAL_PROTOTYPE_MCP_TOKEN}" } } } } : {}),
     permission: { "*": "deny", ...(mcp ? { agenthub_list_findings: "allow" } : {}), read: "allow", glob: "allow", grep: "allow", list: "allow",
       ...(readOnly ? {} : { edit: "allow", bash: "allow" }) },
-    agent: { prototype: { mode: "primary", steps: 16, prompt: "Complete the synthetic fixture only. Never commit, push, use the network, or modify Git metadata." } },
+    agent: { prototype: { mode: "primary", steps: 16, prompt: PROTOTYPE_INSTRUCTIONS } },
     default_agent: "prototype",
   }), command: ["opencode", "run", "--format", "json", "--agent", "prototype"],
   env: ["OPENCODE_CONFIG=/home/prototype/opencode.json", "OPENCODE_DISABLE_PROJECT_CONFIG=true",

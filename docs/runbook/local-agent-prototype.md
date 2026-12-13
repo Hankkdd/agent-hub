@@ -48,7 +48,7 @@ is loaded automatically from the repository.
 | `AGENT_HUB_LOCAL_CONTEXT` | Declared context window, default 32768 |
 | `AGENT_HUB_LOCAL_OUTPUT` | Declared output limit, default 4096, smaller than context |
 | `AGENT_HUB_LOCAL_TIMEOUT_MS` | Harness process timeout, default 120000, maximum 600000 |
-| `AGENT_HUB_LOCAL_MAX_RUNS` | Profile-wide attempted fixture ceiling, default 5, maximum 20 |
+| `AGENT_HUB_LOCAL_MAX_RUNS` | Profile-wide attempted fixture ceiling, default 5, maximum 50 |
 | `AGENT_HUB_LOCAL_LIVE` | Must be exactly `1` for `live`; never implied by endpoint configuration |
 
 For `image-check`, endpoint/model fields are still required for consistent configuration validation but
@@ -127,6 +127,43 @@ a per-run placeholder bearer value prevents login discovery; the Anthropic API-k
 Image-provided provider environment is cleared before the harness starts. No subscription login or
 cloud fallback is configured. Claude session persistence is disabled; this is a fresh-session comparison.
 
+Read-only diagnosis and review share a typed answer contract: all legal root-cause/verdict choices,
+required fields and string arrays, with no expected findings or evidence paths supplied. The host
+validates the shape, serializes diagnosis fields as JSON, and renders review fields as plain
+`VERDICT:` / `FINDINGS:` lines. Wrong choices, missing evidence or unrelated findings still fail the
+existing content rubric, and diagnosis still requires an observed MCP read.
+
+Claude receives `--json-schema`; its parser requires `structured_output` on a successful terminal
+result rather than recovering text from the assistant's prose. See
+[Claude structured outputs](https://code.claude.com/docs/en/agent-sdk/structured-outputs).
+Missing/invalid native data, extra keys or verdict-marker injection inside findings fail closed.
+
+Codex preserves its normal Responses tool loop and decodes a bounded final text envelope. Diagnosis
+accepts a complete JSON object or one terminal JSON fence, with no other fenced blocks, JSON objects
+in the preamble or trailing prose. Review accepts one plain or bold verdict marker followed by one
+plain or bold findings marker; an earlier findings heading can belong to analysis before that unique
+verdict. Repeated/conflicting verdicts or repeated findings markers after the verdict, markers inside code fences, malformed
+objects and unsupported presentations are rejected. Only presentation is converted; the selected
+values and explanation are preserved for independent validation. This deliberately replaces the old
+raw-text format requirement at the adapter boundary, not the task-content or MCP requirements.
+
+The [Codex CLI's native `--output-schema`](https://developers.openai.com/codex/cli/reference/) was also
+trialed. In this local model/server combination, both read-only cases returned immediate objects with
+no tools; diagnosis failed `MCP_READ_MISSING` and review failed content checks. Those results remain
+in the history, and the final Codex configuration leaves that flag off. No custom tool loop or model
+repair loop was added.
+
+Reports identify `answerTransport` (`text`, `claude_structured_output`, or `codex_text_adapter`) and
+`answerSchemaHash` (the host's typed contract). Historical trial reports also contain
+`codex_output_schema`. Do not compare normalized/native answers as raw instruction-following passes.
+Claude's tool count includes its native `StructuredOutput` terminal tool. Writable cases retain text
+completion and the independent verifier. OpenCode retains prompt guidance and strict text validation;
+its native schema transport is unevaluated.
+
+The three harnesses also share final-format instructions at their native instruction layer (Claude
+system prompt, Codex developer instructions, OpenCode agent prompt). These are guidance rather than a
+format guarantee; live diagnosis confirmed that instruction-only output can still contain Markdown.
+
 This is experimental compatibility: [Anthropic's gateway documentation](https://code.claude.com/docs/en/llm-gateway)
 does not promise support for non-Claude models. The pinned CLI must pass actual tool and MCP checks;
 its interface alone does not establish equivalent behavior on Qwen. Codex web search, multi-agent and
@@ -204,8 +241,9 @@ special files, oversized trees and modifications outside each fixture's path all
 synthetic capability probes, not a security proof against adversarial test evasion. Review/diagnosis
 use simple deterministic rubrics; manually inspect false positives and deeper reasoning quality.
 `validationFailure` distinguishes `ANSWER_FORMAT_INVALID`, `ANSWER_CONTENT_INVALID`, `MCP_READ_MISSING`
-and `VERIFIER_FAILED` without retaining answers. The existing strict rubric still rejects fenced JSON,
-extra prose in diagnosis, and Markdown-decorated verdict lines; a correct explanation alone is not a pass.
+and `VERIFIER_FAILED` without retaining answers. The acceptance function still requires canonical text; native/text adapters above render validated
+fields before that check. Historical text runs rejected fenced JSON and decorated verdicts directly.
+A correct explanation alone does not satisfy the content and MCP requirements.
 
 Reports use numeric/count/status fields and hashes, exclude answers, prompts, tool output, endpoint
 addresses and credentials, and are written as private JSON and Markdown files. Model identity is hashed;
@@ -310,5 +348,44 @@ All twenty attempt receipts and reports remain in the private operator profile. 
 and worker containers were removed. The original Qwen service was restored after the initial run and
 then explicitly stopped at the operator's request before diagnosis; it remained stopped afterward,
 leaving about 113 GiB available. Raw synthetic diagnostics were captured privately for this investigation,
-not added to ordinary reports or version control. Both candidates remain no-go for Phase 1B selection:
-strict completion reliability, native session behavior, network containment and accounting are unresolved.
+not added to ordinary reports or version control. At that stage both candidates were no-go for Phase 1B selection: strict completion reliability,
+native session behavior, network containment and accounting were unresolved.
+
+## Format follow-up (2026-12-13)
+
+A further operator-authorized stage retained the original twenty attempts and finished at forty-one
+charged receipts. Instruction-only checks (21–24) still had three format failures. Claude's native
+schema then passed all five cases (25–29). A Codex native-schema trial (30–34) passed its writable
+cases but skipped tools on both read-only cases: diagnosis failed the observed-MCP requirement and
+review failed content acceptance. Those failures were retained, not treated as format successes.
+
+The final approach preserves Claude's native schema and uses Codex's bounded presentation decoder.
+Codex's targeted diagnosis (35) passed with one actual MCP read. Its five-case pass (36–40) passed four
+cases. Review 40 had correct content but contained an analysis `FINDINGS` section before the unique
+final verdict and final findings; the initial decoder rejected it as ambiguous. The decoder now permits
+analysis headings before the one final verdict, still rejects conflicting verdicts or repeated findings
+blocks after that verdict, and preserves only the explicit final block. Captured streams were replayed
+offline to verify this change; review was also rerun against Qwen (41) and passed.
+
+| Evidence | Result |
+| --- | --- |
+| Claude native-schema five-case pass | 5/5; diagnosis MCP read observed |
+| Codex text-adapter five-case pass | 4/5; diagnosis MCP read observed |
+| Codex review after footer correction | 1/1 additional live pass |
+
+This is not two clean 5/5 passes on one frozen revision. Fixtures, prompts and content acceptance are
+unchanged, but the answer transport/rendering changed and is recorded in each report. The latest
+per-case outcomes include a successful result for every fixture under both harnesses; the original
+failed review remains failed in its original report. No additional model requests were made by offline
+replay, and no failed attempts were refunded. The CLI's supported ceiling is now 50 (default still 5)
+so explicitly authorized follow-ups can append receipts; the actual chosen ceiling for this stage was 41.
+
+Both pinned CLIs were also checked against scripted APIs with native schema/MCP traffic. Offline tests
+cover the typed schemas, terminal-field validation, wrong semantic choices, ambiguous text envelopes,
+conflicting markers and newline-marker injection. Final live results establish this synthetic capability
+with adapter formatting, not raw-text compliance, native resume, a network fence, stable repeat-run
+quality or proven savings. Tool errors and metadata diagnostics remain in the reports.
+
+The temporary inference server and workers were removed; the original Qwen service remains stopped by
+request, leaving about 113 GiB available. Native session/restart behavior, repeated quality measurements,
+endpoint network coverage and accounting still need resolution before production selection.

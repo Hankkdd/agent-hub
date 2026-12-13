@@ -40,6 +40,13 @@ describe("local prototype configuration and capability gaps", () => {
       expect(() => readConfig({ ...env, ...overrides })).toThrow(/^[A-Z_]+$/);
     }
   });
+  it("permits a declared follow-up ceiling while retaining a finite upper bound", () => {
+    expect(readConfig({ ...env, AGENT_HUB_LOCAL_MAX_RUNS: "34" }).maxRuns).toBe(34);
+    expect(readConfig({ ...env, AGENT_HUB_LOCAL_MAX_RUNS: "40" }).maxRuns).toBe(40);
+    expect(() => readConfig({ ...env, AGENT_HUB_LOCAL_MAX_RUNS: "51" })).toThrow("INVALID_LIMIT");
+    expect(readConfig({ ...env, AGENT_HUB_LOCAL_MAX_RUNS: "50" }).maxRuns).toBe(50);
+    expect(config().maxRuns).toBe(5);
+  });
   it("requires separate live opt-in before touching Docker or the endpoint", async () => {
     await expect(main(["live"], { ...env, AGENT_HUB_LOCAL_DATA: await temporary() })).rejects.toThrow("EXPLICIT_LIVE_OPT_IN_REQUIRED");
     await expect(main(["live", "unknown"])).rejects.toThrow("INVALID_COMMAND");
@@ -168,7 +175,6 @@ describe("fixture evaluation and durable budgets", () => {
   });
   it("retains precise validation reasons while keeping worker text out of reports", async () => {
     for (const [options, reason] of [
-      [{ answer: "synthetic explanation before JSON" }, "ANSWER_FORMAT_INVALID"],
       [{ answer: '{"rootCause":"crash","evidence":[]}' }, "ANSWER_CONTENT_INVALID"],
       [{ skipMcp: true }, "MCP_READ_MISSING"],
     ] as const) {
@@ -178,6 +184,12 @@ describe("fixture evaluation and durable budgets", () => {
       expect(JSON.stringify(report)).not.toContain("synthetic explanation");
       expect(JSON.stringify(report)).not.toContain("rootCause");
     }
+  });
+  it("rejects malformed native schema output without salvaging a textual answer", async () => {
+    const root = await temporary();
+    const report = await runFixture(config(), FIXTURES[3]!, root, new AbortController().signal,
+      fakeDocker(root, { answer: 'Explanation before {"rootCause":"port_mismatch","evidence":[]}' }));
+    expect(report).toMatchObject({ outcome: "failed", failure: "INVALID_STRUCTURED_OUTPUT", validationExitCode: null, cleanup: "passed" });
   });
   it("rejects out-of-scope modifications and preserves timeout/cleanup failures", async () => {
     for (const [options, failure] of [[{ extra: true }, "OUT_OF_SCOPE_CHANGE"], [{ failing: true }, "TIMEOUT"], [{ cleanupFail: true }, "CLEANUP_FAILED"]] as const) {

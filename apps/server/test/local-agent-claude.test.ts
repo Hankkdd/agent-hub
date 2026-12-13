@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { apiBase, apiProtocol, harnessConfig, readConfig, verifyVersion, type Config, type Harness } from "../scripts/local-agent-prototype/config";
+import { OUTPUT_FORMAT_INSTRUCTIONS, apiBase, apiProtocol, harnessConfig, readConfig, verifyVersion, type Config, type Harness } from "../scripts/local-agent-prototype/config";
 import { containerArgs, runFixture } from "../scripts/local-agent-prototype/runner";
 import { FIXTURES } from "../scripts/local-agent-prototype/fixtures";
 import { parseProtocol } from "../scripts/local-agent-prototype/protocol";
@@ -71,6 +71,20 @@ describe("Claude Code and Codex Qwen configurations", () => {
     expect(codex.content).toContain('web_search = "disabled"');
     expect(codex.content).toContain('multi_agent = false');
     expect(codex.content).toContain('goals = false');
+  });
+  it("sets the same native final-answer contract without changing fixture prompts or grading", () => {
+    const claude = harnessConfig(config(), true);
+    const prompt = claude.command[claude.command.indexOf("--system-prompt") + 1]!;
+    expect(prompt).toContain(OUTPUT_FORMAT_INSTRUCTIONS);
+    const codex = harnessConfig(config("codex"), true);
+    const line = codex.content.split("\n").find(value => value.startsWith("developer_instructions = "))!;
+    expect(JSON.parse(line.slice("developer_instructions = ".length))).toBe(prompt);
+    const open = JSON.parse(harnessConfig(config("opencode"), true).content);
+    expect(open.agent.prototype.prompt).toBe(prompt);
+    expect(prompt).toContain("one bare JSON value");
+    expect(prompt).toContain("Never bold, backtick, or fence these markers");
+    expect(prompt).not.toContain("port_mismatch");
+    expect(prompt).not.toContain("CHANGES_REQUESTED");
   });
   it("mounts only the pinned Claude executable read-only and excludes it from verification containers", () => {
     const args = containerArgs(config(), "/tmp/fixture/run", true, "none").join(" ");
@@ -153,7 +167,7 @@ describe("same Qwen fixture through Claude Code and Codex", () => {
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_findings", arguments: {} } }) });
           expect(response.status).toBe(200); await response.text();
           const answer = JSON.stringify({ rootCause: "port_mismatch", evidence: ["evidence/proxy.json", "evidence/app.log"] });
-          return ok(harness === "claude" ? encode(init, { ...result, result: answer }) : encode({ type: "thread.started", thread_id: "synthetic" },
+          return ok(harness === "claude" ? encode(init, { ...result, result: answer, structured_output: JSON.parse(answer) }) : encode({ type: "thread.started", thread_id: "synthetic" },
             { type: "turn.started" }, { type: "item.completed", item: { id: "answer", type: "agent_message", text: answer } }, { type: "turn.completed", usage: {} }));
         }
         return ok();
