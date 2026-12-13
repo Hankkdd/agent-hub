@@ -12,7 +12,7 @@ export function reviewerHandoff(history: TaskEvent[], reviewer: Session): string
       event.sessionId === reviewer.id && !event.operationId && event.seq > finished.seq);
   if (acknowledged) return "";
   // A later model reply is not proof that an earlier finding was resolved. Preserve every distinct finding.
-  const findings = new Map(history.flatMap(event => event.type === "review_result" && !event.operationId
+  const findings = new Map(history.flatMap(event => event.type === "review_result"
     ? event.findings.map(finding => [JSON.stringify(finding), finding] as const) : []));
   return findings.size
     ? `\nPrevious findings (historical; verify against the complete current change, including whether already resolved):\n${JSON.stringify([...findings.values()])}`

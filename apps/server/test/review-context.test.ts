@@ -75,4 +75,11 @@ it("keeps full requirements/diffs and bootstraps distinct historical findings on
   const last = events.findLast(event => event.type === "invocation_finished" && event.sessionId === current.id)!;
   const failed = events.map(event => event.id === last.id && event.type === "invocation_finished" ? { ...event, status: "failure" as const } : event);
   expect(reviewerHandoff(failed, current)).toContain("Previous findings (historical");
+  const first = events.find(event => event.type === "review_result")!;
+  if (first.type !== "review_result") throw new Error("Missing review fixture");
+  const integration = { ...first, operationId: "integration-fixture", findings: [...first.findings,
+    { severity: "high" as const, location: "file.txt:1", message: "Integration finding" }] };
+  const handoff = reviewerHandoff([...events, integration], { ...current, sdkThreadId: null });
+  expect(handoff).toContain("Integration finding");
+  expect(handoff.match(/resolved-old-finding/g)).toHaveLength(1);
 });
