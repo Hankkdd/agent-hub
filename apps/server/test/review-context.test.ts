@@ -21,7 +21,9 @@ it("keeps full requirements/diffs and bootstraps distinct historical findings on
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe", encoding: "utf8" });
   git("init", "-b", "main"); git("config", "user.name", "Fixture"); git("config", "user.email", "fixture@example.invalid");
   fs.writeFileSync(path.join(repo, "file.txt"), "base\n"); git("add", "."); git("commit", "-m", "Fixture");
-  const author = new FakeAdapter((input, n) => [
+  const author = new FakeAdapter((input, n) => input.toolsDisabled ? [{ type: "done", ok: true, output: {
+    hunks: [...input.prompt.matchAll(/^Hunk id: (.+)$/gm)].map(match => ({ id: JSON.parse(match[1]!), explanation: "Local explanation" })),
+  } }] : [
     { type: "thread", threadId: input.threadId ?? "author-thread" },
     { type: "write", path: "file.txt", content: `revision ${n}\n` }, { type: "done", ok: true },
   ]);

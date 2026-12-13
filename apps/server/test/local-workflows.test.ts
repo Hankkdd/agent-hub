@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeAdapter, type FakeStep } from "../src/agents/fake";
 import type { AgentRunInput } from "../src/agents/types";
 import { Hub } from "../src/core/hub";
@@ -19,7 +19,10 @@ beforeEach(() => {
   fs.writeFileSync(path.join(repo, "README.md"), "initial\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "Initial");
   db = openDb(path.join(root, "hub.db"));
 });
-afterEach(async () => { await Promise.all(hubs.splice(0).map(hub => hub.shutdown(100))); fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => { await Promise.all(hubs.splice(0).map(hub => hub.shutdown(100))); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); });
+const explanation = (input: AgentRunInput): FakeStep[] => [{ type: "done", ok: true, output: {
+  hunks: [...input.prompt.matchAll(/^Hunk id: (.+)$/gm)].map(match => ({ id: JSON.parse(match[1]!), explanation: "Local explanation" })),
+} }];
 const turn = (input: AgentRunInput, n: number, text: string, writes: Record<string, string> = {}): FakeStep[] => [
   { type: "thread", threadId: input.threadId ?? `local-thread-${n}` },
   ...Object.entries(writes).map(([file, content]) => ({ type: "write" as const, path: file, content })),
@@ -52,7 +55,7 @@ it("persists a local chat thread and resumes it after Hub recreation with a stru
   expect(next.events(task.id).filter(event => event.type === "agent_text").map(event => event.text)).toContain("follow-up");
 });
 it("creates local plan and implement tasks with the correct workspace permissions and Hub-owned commit", async () => {
-  const local = new FakeAdapter((input, n) => turn(input, n, "finished", input.readOnly ? {} : { "added.txt": "new\n" })); const hub = makeHub(local);
+  const local = new FakeAdapter((input, n) => input.toolsDisabled ? explanation(input) : turn(input, n, "finished", input.readOnly ? {} : { "added.txt": "new\n" })); const hub = makeHub(local);
   const plan = await hub.createTask({ title: "", workflow: "plan", agent: "local", repoPath: repo, message: "plan" }); await hub.settled(plan.id);
   expect(local.runs[0]).toMatchObject({ readOnly: true, role: "main" });
   const task = await hub.createTask({ title: "", workflow: "implement", agent: "local", repoPath: repo, message: "implement" }); await hub.settled(task.id);
@@ -62,7 +65,7 @@ it("creates local plan and implement tasks with the correct workspace permission
   expect(hub.events(task.id).some(event => event.type === "diff_snapshot")).toBe(true);
 });
 it("completes a multi-round local-author/cloud-reviewer workflow with Hub commits and trusted tests", async () => {
-  const author = new FakeAdapter((input, n) => turn(input, n, "implemented", { "answer.txt": n === 1 ? "wrong\n" : "right\n" }));
+  const author = new FakeAdapter((input, n) => input.toolsDisabled ? explanation(input) : turn(input, n, "implemented", { "answer.txt": n === 1 ? "wrong\n" : "right\n" }));
   const reviewer: FakeAdapter = new FakeAdapter((input, n): FakeStep[] => turn(input, n, input.toolsDisabled ? "summary" : reviewer.runs.filter(run => !run.toolsDisabled).length === 1
     ? "VERDICT: changes\nFINDINGS:\n- [high] answer.txt:1 - Incorrect value" : "VERDICT: approve\nFINDINGS:\n"));
   const hub = makeHub(author, reviewer);
@@ -74,6 +77,46 @@ it("completes a multi-round local-author/cloud-reviewer workflow with Hub commit
   expect(hub.events(task.id).filter(event => event.type === "review_result").map(event => event.verdict)).toEqual(["changes", "approve"]);
   expect(hub.events(task.id).find(event => event.type === "test_result")).toMatchObject({ exitCode: 0 });
   expect(git(hub.getTask(task.id).cwd!, "status", "--porcelain")).toBe("");
+  expect(reviewer.runs.filter(run => run.toolsDisabled)).toHaveLength(0);
+  expect((await hub.explanations(task.id)).event).toMatchObject({ writtenBy: "local", items: [expect.any(Object)] });
+});
+
+it("keeps automatic and regenerated explanations local with the author's model, despite a cloud explainer setting", async () => {
+  vi.stubEnv("AGENT_HUB_EXPLAIN_AGENT", "codex");
+  const local = Object.assign(new FakeAdapter((input, n) => input.toolsDisabled ? explanation(input)
+    : turn(input, n, "implemented", { "answer.txt": "right\n" })), {
+    listModels: async () => [{ id: "fixture/model", label: "Fixture" }],
+  });
+  const cloud = new FakeAdapter(); const hub = makeHub(local, cloud, cloud);
+  const task = await hub.createTask({ title: "", workflow: "implement", agent: "local", model: "fixture/model", repoPath: repo, message: "write right" });
+  await hub.settled(task.id);
+  hub.regenerateExplanations(task.id); await hub.settled(task.id);
+  expect(cloud.runs).toHaveLength(0);
+  const calls = hub.usageCalls(task.id).calls;
+  expect(calls.map(call => [call.provider, call.purpose])).toEqual([
+    ["local", "workflow"], ["local", "diff_explanation"], ["local", "diff_explanation"],
+  ]);
+  for (const run of local.runs.filter(run => run.toolsDisabled)) {
+    expect(run).toMatchObject({ readOnly: true, toolsDisabled: true, model: "fixture/model", outputSchema: { type: "object" } });
+    expect(run.mcp).toBeUndefined(); expect(run.threadId).toBeUndefined(); expect(run.effort).toBeUndefined();
+  }
+  expect((await hub.explanations(task.id)).event).toMatchObject({ writtenBy: "local", items: [expect.any(Object)] });
+});
+
+it.each(["inference", "missing output", "unknown IDs"])("does not spend cloud inference after local explanation failure: %s", async failure => {
+  vi.stubEnv("AGENT_HUB_EXPLAIN_AGENT", "codex");
+  const local = new FakeAdapter((input, n): FakeStep[] => !input.toolsDisabled ? turn(input, n, "implemented", { "answer.txt": "right\n" })
+    : failure === "inference" ? [{ type: "done", ok: false, error: "usage limit reached" }]
+    : [{ type: "done", ok: true, ...(failure === "unknown IDs" ? { output: { hunks: [{ id: "unknown", explanation: "invalid" }] } } : {}) }]);
+  const cloud = new FakeAdapter(); const hub = makeHub(local, cloud, cloud);
+  const task = await hub.createTask({ title: "", workflow: "implement", agent: "local", repoPath: repo, message: "write right" });
+  await hub.settled(task.id);
+  expect(cloud.runs).toHaveLength(0); expect(local.runs.filter(run => run.toolsDisabled)).toHaveLength(1);
+  expect(hub.getTask(task.id).status).toBe("idle");
+  const event = (await hub.explanations(task.id)).event;
+  expect(event).toMatchObject({ error: expect.any(String) });
+  expect(event?.writtenBy).toBe(failure === "unknown IDs" ? "local" : undefined);
+  expect(hub.usageCalls(task.id).calls.every(call => call.provider === "local")).toBe(true);
 });
 it("allows local reviewers and worker overrides while keeping unsupported effort out", async () => {
   const local = Object.assign(new FakeAdapter((input, n) => turn(input, n, "VERDICT: approve\nFINDINGS:\n")), { listModels: async () => [{ id: "fixture/model", label: "Fixture" }] });

@@ -1,4 +1,8 @@
-# Repeated reads and review context
+# Subscription usage, repeated reads and review context
+
+The main target is subscription usage. Local token reductions alone do not demonstrate reduced
+Claude/Codex allowance consumption. Cloud review and auxiliary explanation invocations are measured
+separately below.
 
 Agent Hub gives authors and reviewers provider-neutral guidance to reuse current file/range reads,
 batch related reads, and avoid repeating an identical successful check without a relevant change or
@@ -26,6 +30,47 @@ including on a resumed or replacement thread. Existing review gates, tests and r
 The changes apply to Claude, Codex and local Claude through their shared workflow prompts. Gemini
 receives ordinary conversation guidance but remains excluded from coding/review workflows.
 
+## Keep local-task explanations off the subscription
+
+For a local author, automatic and regenerated committed-diff explanations use the local adapter and
+the author's model, regardless of the cloud explainer preference. Explanations use native structured
+output, no filesystem/shell/MCP tools, no reasoning-effort override and no subscription fallback.
+Unavailable inference or invalid output remains a visible non-gating explanation error. The selected
+cloud reviewer still performs its normal review; cloud-authored tasks keep their existing routing.
+
+An additional subscription-focused run reused the same baseline and the same two-stage fixture,
+models, reviewer effort and native-session continuation. Both stages received Codex approval, passed
+Hub tests and passed the same 96 independent acceptance assertions. Both local explanations covered
+every supplied hunk with no error. Recorded Hub invocations were:
+
+| Cloud work, both stages | Baseline | Subscription candidate |
+| --- | ---: | ---: |
+| Codex reviewer | 2 | 2 |
+| Codex diff explanations | 2 | 0 |
+| Total cloud invocations | 4 | 2 |
+| Local diff explanations | 0 | 2 |
+
+This eliminates two subscription-consuming explanation invocations, not 50% of measured subscription
+allowance. Each Hub invocation can contain multiple native model requests. Account-wide quota windows
+were recorded before/after, but this Codex conversation and other work can also consume shared limits;
+their delta is not attributed to this fixture. Raw Codex aggregate semantics remain unverified, so no
+cloud token totals, additive resumed deltas, dollar savings or quota percentage savings are claimed.
+See [OpenAI's usage guidance](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan):
+usage depends on model, task complexity, context, reasoning, speed and tools.
+
+One follow-up local explanation initially used English. The schema now requests Taiwan Traditional
+Chinese and requires a Han character; this is not a complete language classifier. A separate local-only
+regeneration produced complete Chinese explanations with zero registered cloud adapters and zero
+cloud invocations. The initial output is retained; cloud review was not repeated for that language fix.
+Local serving counters for the matched two-stage run, now including the migrated explanation work,
+were 79,587 prompt tokens, 56,592 cached prompt tokens, 22,995 uncached prompt tokens, 7,725 output
+tokens and 14 model requests. The separate local-only language check is excluded from those totals.
+
+The subscription-aware version passed typecheck, lint, 1,915 server tests (plus 13 existing TODO),
+502 web tests, the web build and documentation navigation checks. Regression coverage includes local
+model selection, regeneration, read-only/tool-disabled calls, invalid output, inference failure and no
+cloud fallback; existing cloud-authored explanation tests remain in place.
+
 ## Evaluation
 
 Live inference is a separate, explicitly authorized manual operation. Normal tests use fake adapters.
@@ -42,9 +87,10 @@ probabilistically. A small fixture is evidence about that run, not a general sav
 Never add ambiguous cumulative CLI observations, subtract unverified resumed cloud readings, equate
 cached tokens with fresh computation, or infer dollar savings from local counts. Preserve failed runs.
 
-## Manual comparison: 2026-12-13
+## Read/context-only comparison: 2026-12-13
 
-An operator-authorized live run compared the merged baseline tree at `c675f44` with this candidate.
+An operator-authorized live run compared the merged baseline tree at `c675f44` with the read/context
+candidate at `c345192`, before local explanation routing was added.
 Both used isolated authenticated Hub applications and SQLite databases, real local Claude Code/Qwen
 and cloud Codex adapters, and the same two user requests against the same initialized three-file
 port-parser fixture. The follow-up added validated custom fallback behavior. No unmerged code was
@@ -65,8 +111,8 @@ These are not cloud accounting totals. Read counts include both successful and f
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Before | initial | 8 | 36,669 | 23,056 | 13,613 | 2,906 | 5 |
 | Before | followup | 9 | 82,820 | 64,976 | 17,844 | 5,075 | 4 |
-| Final candidate | initial | 6 | 30,166 | 20,960 | 9,206 | 2,781 | 3 |
-| Final candidate | followup | 5 | 33,566 | 23,056 | 10,510 | 2,453 | 2 |
+| Read/context candidate | initial | 6 | 30,166 | 20,960 | 9,206 | 2,781 | 3 |
+| Read/context candidate | followup | 5 | 33,566 | 23,056 | 10,510 | 2,453 | 2 |
 
 Across both phases, prompt tokens fell from **119,489 to 63,732 (46.7%)**, uncached prompt tokens from
 **31,457 to 19,716 (37.3%)**, and output tokens from **7,981 to 5,234 (34.4%)**. Model requests fell
@@ -96,7 +142,7 @@ sampling or a general 47% savings guarantee. No cloud token or dollar savings ar
 thread aggregates remain scope-unknown and are preserved as separate observations without summation
 or subtraction of resumed readings.
 
-The final code passed typecheck, lint, all automated tests (server: 1,911 passed and 13 existing TODO;
+The read/context-only version passed typecheck, lint, all automated tests (server: 1,911 passed and 13 existing TODO;
 web: 502 passed), and the web build. One existing hunk-limit test exceeded its 5-second timeout while
 inference and the suite ran together; it passed alone and in the final complete run after inference.
 No test assertions, timeouts or suppressions were weakened.
