@@ -6,7 +6,7 @@ import { main } from "../scripts/local-agent-prototype";
 import { harnessConfig, readConfig, type Config } from "../scripts/local-agent-prototype/config";
 import { parseProtocol } from "../scripts/local-agent-prototype/protocol";
 import { container, run, type Command, type ProcessResult } from "../scripts/local-agent-prototype/process";
-import { FIXTURES, VERIFIER, changedFiles, seedFixture, validateAnswer, workspaceFiles } from "../scripts/local-agent-prototype/fixtures";
+import { FIXTURES, VERIFIER, answerFailure, changedFiles, seedFixture, validateAnswer, workspaceFiles } from "../scripts/local-agent-prototype/fixtures";
 import { benchmark, cleanup, containerArgs, runFixture, withState, TYPESCRIPT_ROOT } from "../scripts/local-agent-prototype/runner";
 const encode = (...events: unknown[]) => events.map(x => JSON.stringify(x)).join("\n");
 const codex = (answer = "fixture", usage: unknown = {}) => encode({ type: "thread.started", thread_id: "session" }, { type: "turn.started" },
@@ -112,6 +112,18 @@ describe("fixture evaluation and durable budgets", () => {
     expect(validateAnswer("review", "VERDICT: APPROVED\nFINDINGS: none")).toBe(false);
     expect(validateAnswer("review", "VERDICT: CHANGES_REQUESTED\nFINDINGS: src/lookup.mjs has an off-by-one bounds error")).toBe(true);
   });
+  it("distinguishes format errors from wrong answers without relaxing acceptance", () => {
+    const answer = '{"rootCause":"port_mismatch","evidence":["evidence/proxy.json","evidence/app.log"]}';
+    for (const decorated of [`\`\`\`json\n${answer}\n\`\`\``, `Explanation\n${answer}`]) {
+      expect(answerFailure("diagnosis", decorated)).toBe("ANSWER_FORMAT_INVALID");
+      expect(validateAnswer("diagnosis", decorated)).toBe(false);
+    }
+    expect(answerFailure("diagnosis", '{"rootCause":"crash","evidence":[]}')).toBe("ANSWER_CONTENT_INVALID");
+    expect(answerFailure("diagnosis", "null")).toBe("ANSWER_CONTENT_INVALID");
+    expect(answerFailure("review", "**VERDICT: CHANGES_REQUESTED**\n**FINDINGS:** src/lookup.mjs has an off-by-one bounds error")).toBe("ANSWER_FORMAT_INVALID");
+    expect(answerFailure("review", "VERDICT: APPROVED\nFINDINGS: none")).toBe("ANSWER_CONTENT_INVALID");
+    expect(answerFailure("review", "VERDICT: CHANGES_REQUESTED\nFINDINGS: unrelated file")).toBe("ANSWER_CONTENT_INVALID");
+  });
   it("detects changes, extra files, symlinks and workspace size limits", async () => {
     const dir = await temporary();
     await fs.writeFile(path.join(dir, "file"), "before");
@@ -124,7 +136,7 @@ describe("fixture evaluation and durable budgets", () => {
     await fs.writeFile(path.join(dir, "large"), Buffer.alloc(1024 * 1024 + 1));
     await expect(workspaceFiles(dir)).rejects.toThrow("WORKSPACE_LIMIT");
   });
-  function fakeDocker(root: string, options: { extra?: boolean; failing?: boolean; cleanupFail?: boolean } = {}): Command {
+  function fakeDocker(root: string, options: { extra?: boolean; failing?: boolean; cleanupFail?: boolean; answer?: string; skipMcp?: boolean } = {}): Command {
     return async (bin, args, opts) => {
       if (bin !== "docker") return run(bin, args, opts);
       if (args[0] === "ps") return options.cleanupFail ? { ...ok(), exitCode: 1 } : ok();
@@ -133,13 +145,13 @@ describe("fixture evaluation and durable budgets", () => {
         if (options.extra) await fs.writeFile(path.join(root, "work/unexpected"), "synthetic");
         if (options.failing) return { ...ok(), exitCode: null, failure: "timeout" };
         const launch = JSON.parse(await fs.readFile(path.join(root, "home/launch.json"), "utf8"));
-        if (launch.mcpUrl) {
+        if (launch.mcpUrl && !options.skipMcp) {
           const url = new URL(launch.mcpUrl); url.hostname = "127.0.0.1";
           const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${launch.mcpToken}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_findings", arguments: {} } }) });
           expect(response.status).toBe(200); await response.text();
         }
-        return ok(codex('{"rootCause":"port_mismatch","evidence":["evidence/proxy.json","evidence/app.log"]}'));
+        return ok(codex(options.answer ?? '{"rootCause":"port_mismatch","evidence":["evidence/proxy.json","evidence/app.log"]}'));
       }
       return ok();
     };
@@ -153,6 +165,19 @@ describe("fixture evaluation and durable budgets", () => {
     expect(json).not.toContain("inference.example.invalid");
     expect(json).not.toContain("rootCause");
     expect(report.observations[0]!.counters.input).toBeNull();
+  });
+  it("retains precise validation reasons while keeping worker text out of reports", async () => {
+    for (const [options, reason] of [
+      [{ answer: "synthetic explanation before JSON" }, "ANSWER_FORMAT_INVALID"],
+      [{ answer: '{"rootCause":"crash","evidence":[]}' }, "ANSWER_CONTENT_INVALID"],
+      [{ skipMcp: true }, "MCP_READ_MISSING"],
+    ] as const) {
+      const root = await temporary();
+      const report = await runFixture(config(), FIXTURES[3]!, root, new AbortController().signal, fakeDocker(root, options));
+      expect(report).toMatchObject({ outcome: "failed", failure: "VALIDATION_FAILED", validationExitCode: 1, validationFailure: reason, cleanup: "passed" });
+      expect(JSON.stringify(report)).not.toContain("synthetic explanation");
+      expect(JSON.stringify(report)).not.toContain("rootCause");
+    }
   });
   it("rejects out-of-scope modifications and preserves timeout/cleanup failures", async () => {
     for (const [options, failure] of [[{ extra: true }, "OUT_OF_SCOPE_CHANGE"], [{ failing: true }, "TIMEOUT"], [{ cleanupFail: true }, "CLEANUP_FAILED"]] as const) {

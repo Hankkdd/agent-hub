@@ -203,6 +203,9 @@ or credential mounts, and no host execution of worker code. The host rejects sym
 special files, oversized trees and modifications outside each fixture's path allowlist. Tests are
 synthetic capability probes, not a security proof against adversarial test evasion. Review/diagnosis
 use simple deterministic rubrics; manually inspect false positives and deeper reasoning quality.
+`validationFailure` distinguishes `ANSWER_FORMAT_INVALID`, `ANSWER_CONTENT_INVALID`, `MCP_READ_MISSING`
+and `VERIFIER_FAILED` without retaining answers. The existing strict rubric still rejects fenced JSON,
+extra prose in diagnosis, and Markdown-decorated verdict lines; a correct explanation alone is not a pass.
 
 Reports use numeric/count/status fields and hashes, exclude answers, prompts, tool output, endpoint
 addresses and credentials, and are written as private JSON and Markdown files. Model identity is hashed;
@@ -246,9 +249,9 @@ validation, failed-attempt receipts across restarts and secret-free reports. An 
 with the cached Codex 0.162.1 image passed filesystem protection, Git commit refusal, MCP grant/revocation
 and cancellation. The three writable fixture verifiers also passed in actual containers using scripted
 worker edits, including the mounted TypeScript compiler and mutation checks; no model generated those
-edits. This is evidence for that image and environment only. No OpenCode image check, live
-model benchmark, inference networking test, session-resume test or cloud comparison has run. All
-harnesses remain unselected for production.
+edits. This is evidence for that image and environment only. The subsequent live smoke run is recorded
+below. No OpenCode image check, native session-resume test or cloud comparison has run. All harnesses
+remain unselected for production.
 
 The Claude extension was additionally exercised with the actual SDK-pinned native binary and a
 scripted Anthropic-compatible HTTP server, with a real synthetic Hub MCP callback and no inference.
@@ -262,3 +265,50 @@ It completed a namespaced `mcp__agenthub/list_findings` call against the same sy
 passed the diagnosis verifier. Its initial model-metadata warning was retained as one diagnostic
 item; unused web, multi-agent and goal tools were absent from the captured request schema. No live
 Qwen or cloud inference request was made in either native-CLI transport check.
+
+## Local Qwen smoke run (2026-12-13)
+
+An operator-authorized run used a GB10 host and the cached NVIDIA Qwen3.6-35B-A3B-NVFP4 checkpoint
+at revision `1355db6a052410cfd62085d94b58866fd0f2c3c5`, served by vLLM 0.28.0 with the Qwen parsers above.
+The isolated server used a 32,768-token context, FP8 KV cache, one concurrent sequence, a 64 GiB
+container limit and GPU memory utilization 0.5. Workers used the pinned Claude/Codex versions and the
+same immutable image. Each fixture had a 180-second timeout. Claude's output cap was 4,096 tokens;
+the Codex report's output field remained metadata, not an enforced cap.
+
+The initial ten attempts were retained unchanged. A separate diagnosis stage raised the total ceiling
+to twenty, preserving every receipt and report: three reproductions before the fix, then five Claude
+fixtures and two Codex read-only fixtures after the fix. No fixture, prompt or acceptance criterion
+changed. Server/compiler/prefix caches were reused and execution was sequential; these observations
+are not a controlled comparison of harness latency or token cost.
+
+| Stage | Harness | Strict result | Evidence |
+| --- | --- | --- | --- |
+| Initial five fixtures | Claude Code | Unscored: five protocol rejections | CLI output rejected before trusted validation |
+| Initial five fixtures | Codex | 3/5 passed | All three writable cases passed; two read-only cases failed validation |
+| Diagnostic reproduction | Claude Code | One protocol rejection | Successful native result preceded by `system/thinking_tokens` progress |
+| Diagnostic reproduction | Codex | 0/2 read-only cases passed | Correct explanations, but fenced JSON/prose and a bold verdict |
+| After parser fix, five fixtures | Claude Code | 4/5 passed | Three writable cases and review passed; diagnosis returned fenced JSON |
+| After parser fix, read-only repeat | Codex | 0/2 read-only cases passed | Both reported `ANSWER_FORMAT_INVALID`; original writable results were not rerun |
+
+The Claude parser now recognizes the pinned CLI's `system/thinking_tokens` progress after session
+initialization, while retaining session, nesting, duplicate-frame and final-success checks. Its estimates
+are ignored for accounting. Offline replay of the captured reproduction confirms this was a parser
+compatibility issue. The initial five discarded streams cannot be retroactively scored.
+
+Both final diagnosis runs made an observed synthetic MCP read. Manual inspection found the expected
+port mismatch and source bounds defect in the failed read-only answers, but their output contracts
+were still violated. The Claude review format also varied between runs. Do not promote manually correct
+answers to strict passes or select a production winner from this small sample.
+
+Tool errors remain in the reports. Claude sometimes guessed nonexistent paths and once invoked
+`npx tsc`, whose output reported a package installation attempt rather than the trusted TypeScript
+compiler. The bridge permits external package traffic: these runs do not prove an outbound network
+fence. Model requests targeted the local endpoint; package access and model inference are separate
+claims. The trusted verifier remained in its own network-disabled container.
+
+All twenty attempt receipts and reports remain in the private operator profile. Temporary inference
+and worker containers were removed. The original Qwen service was restored after the initial run and
+then explicitly stopped at the operator's request before diagnosis; it remained stopped afterward,
+leaving about 113 GiB available. Raw synthetic diagnostics were captured privately for this investigation,
+not added to ordinary reports or version control. Both candidates remain no-go for Phase 1B selection:
+strict completion reliability, native session behavior, network containment and accounting are unresolved.

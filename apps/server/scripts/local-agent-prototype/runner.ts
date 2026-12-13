@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { type Config, LocalPrototypeError, VERSIONS, apiProtocol, harnessConfig, verifyVersion } from "./config";
 import { checked, container, run, type Command, type ProcessResult } from "./process";
-import { FIXTURES, VERIFIER, changedFiles, fixtureIdentity, seedFixture, validateAnswer, workspaceFiles, type Fixture } from "./fixtures";
+import { FIXTURES, VERIFIER, changedFiles, fixtureIdentity, seedFixture, answerFailure, workspaceFiles, type AnswerFailure, type Fixture } from "./fixtures";
 import { parseProtocol } from "./protocol";
 import { claudeBinary } from "../../src/agents/claude-docker";
 import { syntheticMcp } from "./mcp";
@@ -75,6 +75,7 @@ export interface Report {
   durationMs: number; turns: number | null; tools: number | null; toolErrors: number | null; diagnosticItems: number | null;
   observations: ReturnType<typeof parseProtocol>["observations"];
   accounting: "unverified_observations_not_totals"; costUsd: null; validationExitCode: number | null;
+  validationFailure: AnswerFailure | "MCP_READ_MISSING" | "VERIFIER_FAILED" | null;
   changedFiles: number | null; mcpReadCalls: number | null; cleanup: "passed" | "failed";
 }
 export async function runFixture(config: Config, fixture: Fixture, root: string, signal: AbortSignal, command: Command = run): Promise<Report> {
@@ -83,7 +84,7 @@ export async function runFixture(config: Config, fixture: Fixture, root: string,
     imageDigest: config.image.slice(config.image.indexOf("sha256:")), modelHash: digest(config.model), context: config.context, output: config.output,
     fixture: fixture.id, fixtureHash: fixtureIdentity(fixture), outcome: "blocked", failure: null, durationMs: 0,
     turns: null, tools: null, toolErrors: null, diagnosticItems: null, observations: [], accounting: "unverified_observations_not_totals", costUsd: null,
-    validationExitCode: null, changedFiles: null, mcpReadCalls: null, cleanup: "passed" };
+    validationExitCode: null, validationFailure: null, changedFiles: null, mcpReadCalls: null, cleanup: "passed" };
   let mcp: Awaited<ReturnType<typeof syntheticMcp>> | undefined;
   try {
     await prepare(root, fixture, config, command);
@@ -113,12 +114,15 @@ export async function runFixture(config: Config, fixture: Fixture, root: string,
     report.changedFiles = changed.length;
     if (changed.some(name => !fixture.allowed.includes(name))) throw new LocalPrototypeError("OUT_OF_SCOPE_CHANGE");
     if (fixture.readOnly) {
-      report.validationExitCode = validateAnswer(fixture.id, parsed.answer) && (fixture.id !== "diagnosis" || (report.mcpReadCalls ?? 0) > 0) ? 0 : 1;
+      report.validationFailure = answerFailure(fixture.id, parsed.answer);
+      if (!report.validationFailure && fixture.id === "diagnosis" && (report.mcpReadCalls ?? 0) <= 0) report.validationFailure = "MCP_READ_MISSING";
+      report.validationExitCode = report.validationFailure ? 1 : 0;
     } else {
       const verifyName = `hub-local-prototype-verify-${randomUUID()}`;
       await container(command, verifyName, containerArgs(config, root, true, "none", true), async () => {
         const validation = await command("docker", ["exec", verifyName, "node", "/verify.mjs", fixture.id], { signal, timeoutMs: 45000, maxBytes: 65536 });
         report.validationExitCode = validation.failure ? null : validation.exitCode;
+        if (validation.exitCode !== 0 && !validation.failure) report.validationFailure = "VERIFIER_FAILED";
         if (validation.failure) throw new LocalPrototypeError(`VALIDATION_${validation.failure.toUpperCase()}`);
         if (validation.exitCode === 0 && validation.stdout.trim() !== "VERIFIED") throw new LocalPrototypeError("INVALID_VERIFIER_RESULT");
       }, signal);

@@ -93,6 +93,11 @@ function parseClaude(stdout: string, expectedModel?: string): Telemetry {
       continue;
     }
     if (!session) throw new LocalPrototypeError("MISSING_INIT");
+    if (event.type === "system" && event.subtype === "thinking_tokens") {
+      // The native CLI emits approximate progress on real inference. It is not billed usage.
+      if (count(event.estimated_tokens) === null || count(event.estimated_tokens_delta) === null) throw new LocalPrototypeError("MALFORMED_PROTOCOL");
+      continue;
+    }
     if (event.type === "assistant") {
       if (event.error) throw new LocalPrototypeError("PROVIDER_ERROR");
       const message = record(event.message);

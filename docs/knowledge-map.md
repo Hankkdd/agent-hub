@@ -165,6 +165,7 @@ This inventory classifies existing sources; no rules have been moved here.
 - **Read when:** evaluating local inference harnesses before production adapter registration.
 - **Documents:** [prototype runbook](runbook/local-agent-prototype.md), including version pins,
   explicit live budget, [Claude/Codex Qwen comparison](runbook/local-agent-prototype.md#compare-claude-code-and-codex-on-qwen),
+  [local smoke-run findings](runbook/local-agent-prototype.md#local-qwen-smoke-run-2026-12-13),
   containment checks, measurement limits and the go/no-go rubric.
 - **Code:** [CLI](../apps/server/scripts/local-agent-prototype.ts),
   [runner](../apps/server/scripts/local-agent-prototype/runner.ts),

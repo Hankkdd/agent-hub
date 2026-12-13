@@ -90,6 +90,21 @@ describe("Claude stream-json protocol", () => {
     expect(parsed.observations).toEqual([{ scope: "run_unverified", counters: { input: 0, output: 8, cachedInput: 0, reasoningOutput: null } }]);
     expect(parseProtocol("claude", encode(init, { ...result, usage: undefined })).observations[0]!.counters.input).toBeNull();
   });
+  it("accepts native thinking progress without treating estimates as usage or completion", () => {
+    const progress = { type: "system", subtype: "thinking_tokens", session_id: "synthetic", uuid: "progress", estimated_tokens: 100, estimated_tokens_delta: 3 };
+    const baseline = parseProtocol("claude", encode(init, result));
+    expect(parseProtocol("claude", encode(init, progress, result))).toEqual(baseline);
+    expect(() => parseProtocol("claude", encode(init, progress))).toThrow("INCOMPLETE_RESULT");
+    expect(() => parseProtocol("claude", encode(progress, init, result))).toThrow("MISSING_INIT");
+    expect(() => parseProtocol("claude", encode(init, { ...progress, session_id: "other" }, result))).toThrow("SESSION_MISMATCH");
+    expect(() => parseProtocol("claude", encode(init, { ...progress, parent_tool_use_id: "nested" }, result))).toThrow("NESTED_AGENT_UNSUPPORTED");
+    expect(() => parseProtocol("claude", encode(init, progress, progress, result))).toThrow("DUPLICATE_ITEM");
+    for (const invalid of [undefined, -1, 1.5, "3"]) {
+      expect(() => parseProtocol("claude", encode(init, { ...progress, estimated_tokens: invalid }, result))).toThrow("MALFORMED_PROTOCOL");
+      expect(() => parseProtocol("claude", encode(init, { ...progress, estimated_tokens_delta: invalid }, result))).toThrow("MALFORMED_PROTOCOL");
+    }
+    expect(() => parseProtocol("claude", encode(init, { ...progress, subtype: "unknown" }, result))).toThrow("PROVIDER_OR_PROTOCOL_ERROR");
+  });
   it("handles split assistant blocks sharing a message ID and pairs tool results exactly once", () => {
     const parsed = parseProtocol("claude", encode(init, assistant("message", [{ type: "text", text: "inspecting" }], "frame-1"),
       assistant("message", [tool], "frame-2"), user("tool", true), result));
